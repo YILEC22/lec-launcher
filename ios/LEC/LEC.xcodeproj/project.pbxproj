@@ -1,0 +1,240 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		E2A6C5F66F5C228B5CD9B735 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CFA2EE9F5BEA2609F2EABF3 /* AppDelegate.swift */; };
+		E4531D23F3686DB60C50B5C9 /* StatusViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 570CB174022DF80425A04F3D /* StatusViewController.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		8CE4471275935341EF4EC1C4 /* LEC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LEC.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9CFA2EE9F5BEA2609F2EABF3 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		570CB174022DF80425A04F3D /* StatusViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusViewController.swift; sourceTree = "<group>"; };
+		342404D6430163A05DC1040E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		946FC60CC14C148809891558 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		6AF39EC431EF71F0CEEDB9C9 = {
+			isa = PBXGroup;
+			children = (
+				7FCCB98ABBED2F1C6A95D56B /* LEC */,
+				3B9796C7194608C855D900A5 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7FCCB98ABBED2F1C6A95D56B /* LEC */ = {
+			isa = PBXGroup;
+			children = (
+				9CFA2EE9F5BEA2609F2EABF3 /* AppDelegate.swift */,
+				570CB174022DF80425A04F3D /* StatusViewController.swift */,
+				342404D6430163A05DC1040E /* Info.plist */,
+			);
+			path = LEC;
+			sourceTree = "<group>";
+		};
+		3B9796C7194608C855D900A5 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8CE4471275935341EF4EC1C4 /* LEC.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BD3F75B49A1E40531F512391 /* LEC */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3D843E0483CC47EA45C3C0C7 /* Build configuration list for PBXNativeTarget "LEC" */;
+			buildPhases = (
+				1EE28A19005287A693E15275 /* Sources */,
+				946FC60CC14C148809891558 /* Frameworks */,
+				5A9F5C3301BE06038AB9CEA4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LEC;
+			productName = LEC;
+			productReference = 8CE4471275935341EF4EC1C4 /* LEC.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		62711F4F018D3C7B229610C2 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					BD3F75B49A1E40531F512391 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = 6012D521B7F53FC78334DA24 /* Build configuration list for PBXProject "LEC" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 6AF39EC431EF71F0CEEDB9C9;
+			productRefGroup = 3B9796C7194608C855D900A5 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BD3F75B49A1E40531F512391 /* LEC */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5A9F5C3301BE06038AB9CEA4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1EE28A19005287A693E15275 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E2A6C5F66F5C228B5CD9B735 /* AppDelegate.swift in Sources */,
+				E4531D23F3686DB60C50B5C9 /* StatusViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		E065291C7F359AD6A33542CF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		AEB98AD40F681E39F888E170 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A07DCF9B6509861277D50957 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LEC/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.lec.launcher;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		75DBF2D2EDA711BB82B49ED1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LEC/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.lec.launcher;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6012D521B7F53FC78334DA24 /* Build configuration list for PBXProject "LEC" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E065291C7F359AD6A33542CF /* Debug */,
+				AEB98AD40F681E39F888E170 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		3D843E0483CC47EA45C3C0C7 /* Build configuration list for PBXNativeTarget "LEC" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A07DCF9B6509861277D50957 /* Debug */,
+				75DBF2D2EDA711BB82B49ED1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 62711F4F018D3C7B229610C2 /* Project object */;
+}

@@ -1,0 +1,25 @@
+# Pinned Horizon engine baseline for LEC.
+#
+# Selection method (2026-12-17): read-only lookup of horizon-rust/horizon
+# default branch `main` via the official GitHub connector; the HEAD commit
+# at lookup time is recorded below. This is a *probe* baseline, not a
+# promise that this revision ports cleanly. Bump it deliberately in its own
+# commit, re-run the engine probe, and record why in the commit message.
+# Never track a moving branch in CI: a probe whose input moves proves nothing.
+
+repository = "https://github.com/horizon-rust/horizon"
+branch_at_selection = "main"
+commit = "654c3bc08bc45b3c138fefdc239d63f5cc3bf32b"
+commit_date = "2026-12-16T17:51:44Z"
+selected_on = "2026-12-17"
+
+# Verified read-only at the pinned commit:
+# - workspace edition 2024, rust-version 1.95, LGPL-3.0-or-later
+# - no rust-toolchain.toml upstream, so CI installs this toolchain itself
+# - crates/horizon-client: winit 0.30.13; wgpu 30.0.1 with vulkan+metal
+#   unconditional and gles under cfg(not(target_os = "macos")), so an iOS
+#   build currently also asks for vulkan and gles and will need narrowing
+# - horizon-client features: default = [audio, controllers, horizon-extras];
+#   system-allocator exists and forwards to horizon-threads
+rust_toolchain = "1.95"
+target = "aarch64-apple-ios"

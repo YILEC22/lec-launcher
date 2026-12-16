@@ -1,0 +1,17 @@
+[package]
+name = "lec-bridge"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "LEC self-written C ABI bridge between the iOS shell and the future embedded engine"
+publish = false
+
+[lib]
+name = "lec_bridge"
+crate-type = ["staticlib", "rlib"]
+
+# Deliberately no dependencies yet, and deliberately no Horizon dependency:
+# the engine baseline is probed first (see docs/ENGINE_PROBE.md). Adding a
+# path/git dependency here before the probe passes would fake an integration
+# that does not exist.
+[dependencies]

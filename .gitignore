@@ -1,0 +1,36 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Xcode / Swift
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+build/
+*.ipa
+*.app/
+
+# 上游引擎检出与探针产物（CI 临时获取，不入库）
+/engine/upstream/
+/probe-results/
+
+# 签名与密钥（永不入库）
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+AuthKey_*.p8
+
+# 本地环境
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# 游戏资产与存档（使用者自备，永不入库）
+assets/
+saves/
+resources/
+*.jar
