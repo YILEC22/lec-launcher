@@ -1,0 +1,84 @@
+name: Skeleton checks
+
+# This repository's own skeleton: static checks, the Rust bridge, and an
+# unsigned iOS shell build. None of this proves the engine runs, the app
+# installs on a device, or anything about gameplay — the shell currently
+# shows an honest "engine not embedded" screen.
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skeleton-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static:
+    name: YAML / TOML / plist / shell checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PyYAML
+        run: python3 -m pip install --quiet pyyaml
+      - name: Static repository checks
+        run: python3 ci/check-repo.py
+      - name: No game files in the repository
+        run: bash ci/check-no-game-files.sh .
+
+  bridge:
+    name: lec-bridge (host tests + iOS target check)
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain and iOS target
+        run: |
+          read_pin() { sed -n "s/^$1 *= *\"\(.*\)\"$/\1/p" engine/UPSTREAM.toml | head -n 1; }
+          rustup toolchain install "$(read_pin rust_toolchain)" --profile minimal
+          rustup default "$(read_pin rust_toolchain)"
+          rustup target add aarch64-apple-ios
+          rustc --version
+      - name: Host tests
+        run: cargo test -p lec-bridge
+      - name: iOS target check and static library
+        run: |
+          cargo check -p lec-bridge --target aarch64-apple-ios
+          cargo build -p lec-bridge --target aarch64-apple-ios --release
+          ls -l target/aarch64-apple-ios/release/liblec_bridge.a
+          # The C header and the Rust exports must agree.
+          nm target/aarch64-apple-ios/release/liblec_bridge.a | grep -E ' T _lec_' | sort -u
+
+  ios-shell:
+    name: iOS shell (unsigned build, no device claim)
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain versions
+        run: xcodebuild -version && xcrun --sdk iphoneos --show-sdk-version
+      # Unsigned device build. This may legitimately fail while the
+      # hand-written project is young; a green run only means Xcode can
+      # compile the shell, not that it signs, installs, or runs well.
+      - name: Build unsigned
+        run: |
+          xcodebuild \
+            -project ios/LEC/LEC.xcodeproj \
+            -target LEC \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Inspect product and check for game files
+        if: always()
+        run: |
+          find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 3 -name '*.app' -print || true
+          bash ci/check-no-game-files.sh .

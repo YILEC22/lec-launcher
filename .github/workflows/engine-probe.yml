@@ -1,0 +1,110 @@
+name: Engine iOS compile probe
+
+# Manual only, on purpose: this checks ~15 upstream crates on a macOS
+# runner and is expected to fail in places until the port layer exists.
+# It is a measurement instrument, not a gate on every push.
+#
+# About "automatic requeue": GitHub Actions has no supported way for a
+# workflow to safely requeue itself when a job sits in the queue or is
+# cancelled for queue time. A workflow that re-triggers itself in a loop
+# would be abuse-shaped and can get Actions disabled. What we do instead:
+# workflow_dispatch for one-click reruns, a generous but finite timeout,
+# concurrency so stale probes do not pile up, and a cache that is saved
+# even when the probe fails so a manual rerun is cheap. If a run is
+# cancelled while queued, press "Re-run jobs" — that is the honest limit.
+
+"on":
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: "Fail the job if any crate fails (1) or only report (0)"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: cargo check pinned Horizon for aarch64-apple-ios
+    runs-on: macos-14
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read pinned baseline
+        id: pin
+        run: |
+          read_pin() { sed -n "s/^$1 *= *\"\(.*\)\"$/\1/p" engine/UPSTREAM.toml | head -n 1; }
+          echo "commit=$(read_pin commit)" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$(read_pin rust_toolchain)" >> "$GITHUB_OUTPUT"
+          echo "target=$(read_pin target)" >> "$GITHUB_OUTPUT"
+          cat engine/UPSTREAM.toml
+
+      - name: Fetch pinned upstream source (public, no game files)
+        run: bash ci/fetch-upstream.sh "$RUNNER_TEMP/horizon"
+
+      - name: Install Rust toolchain and iOS target
+        run: |
+          rustup toolchain install "${{ steps.pin.outputs.toolchain }}" --profile minimal
+          rustup default "${{ steps.pin.outputs.toolchain }}"
+          rustup target add "${{ steps.pin.outputs.target }}"
+          rustc --version && cargo --version && xcodebuild -version
+
+      # Restore and save are split so the cache is written even when the
+      # probe fails: a failed multi-crate check still compiled most of the
+      # dependency graph, and throwing that away makes every iteration a
+      # cold build. (Design note: another developer's unverified report
+      # says cold rounds cost tens of minutes; the mechanism is standard
+      # actions/cache behaviour either way.)
+      - name: Restore cargo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/horizon/target
+          key: engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ github.run_id }}
+          restore-keys: |
+            engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-
+            engine-probe-${{ steps.pin.outputs.commit }}-
+            engine-probe-
+
+      - name: Run per-crate probe (collects all results)
+        env:
+          PROBE_STRICT: ${{ inputs.strict }}
+          PROBE_TARGET: ${{ steps.pin.outputs.target }}
+        run: bash ci/engine-probe.sh "$RUNNER_TEMP/horizon" probe-output
+
+      - name: Ensure no game files in repo or probe output
+        if: always()
+        run: |
+          bash ci/check-no-game-files.sh . probe-output
+          # Upstream source is reported, not gated: it is their tree, we
+          # only compile it, and none of it is uploaded as an artifact.
+          echo "Upstream game-file shaped files (report only):"
+          find "$RUNNER_TEMP/horizon" -path '*/.git' -prune -o -type f \
+            \( -iname '*.jar' -o -iname '*.class' \) -print | head -n 50 || true
+
+      - name: Upload probe logs and summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-probe-${{ steps.pin.outputs.commit }}
+          path: probe-output
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Save cargo cache even on failure
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/horizon/target
+          key: engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ github.run_id }}
