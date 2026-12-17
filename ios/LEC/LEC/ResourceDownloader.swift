@@ -49,6 +49,20 @@ enum ResourceDownloader {
         return nil
     }
 
+    /// Whether a Microsoft refresh token is stored (a previous
+    /// genuine sign-in succeeded). Ownership is still re-verified
+    /// on every download; this only drives account-page status.
+    static var hasStoredLogin: Bool { keychainRead() != nil }
+
+    static func clearStoredLogin() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: "refresh-token",
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
     static func saveClientID(_ value: String) {
         UserDefaults.standard.set(
             value.trimmingCharacters(in: .whitespacesAndNewlines),

@@ -1,45 +1,60 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// LEC launcher home: portrait, deep black + wine red + gold, matching
-/// the logo. Self-written product surface (no other launcher's layout).
+/// LEC launcher shell: portrait, deep black + wine red + gold,
+/// matching the logo. Self-written product surface (no other
+/// launcher's layout): five pages — 主页 / 账号 / 版本 / 世界 /
+/// 设置 (日志与关于在设置页内).
 ///
 /// Plan A: winit owns main and the event loop, so in an engine build
-/// this page is presented modally inside that same run loop (bridge
+/// this shell is presented modally inside that same run loop (bridge
 /// callback from the engine's first `resumed`), over the landscape
 /// engine window. "进入游戏" dismisses it and reveals the engine.
-/// In the shell-only fallback it is the root page and entering reports
-/// honestly that no engine is embedded.
-final class LauncherViewController: UIViewController {
-    private static let bookmarkKey = "lec.resourcesFolderBookmark"
+/// In the shell-only fallback it is the root page and entering
+/// reports honestly that no engine is embedded. Features that are
+/// not wired to the engine yet say so on their page instead of
+/// pretending.
 
-    private let onEnter: (() -> Void)?
-    private let resourceLabel = UILabel()
-    private let downloadLabel = UILabel()
-    private let downloadBar = UIProgressView(progressViewStyle: .bar)
-    private var downloading = false
+enum LECTheme {
+    static let wine = UIColor(red: 0.29, green: 0.05, blue: 0.09, alpha: 1)
+    static let gold = UIColor(red: 0.79, green: 0.64, blue: 0.15, alpha: 1)
+    static let background = UIColor(red: 0.04, green: 0.03, blue: 0.04, alpha: 1)
+    static let card = UIColor(red: 0.10, green: 0.07, blue: 0.09, alpha: 1)
+    static let text = UIColor.white
+    static let secondary = UIColor(white: 0.78, alpha: 1)
 
-    init(onEnter: (() -> Void)?) {
-        self.onEnter = onEnter
-        super.init(nibName: nil, bundle: nil)
+    static func label(
+        _ text: String, size: CGFloat = 15,
+        weight: UIFont.Weight = .regular, color: UIColor = text
+    ) -> UILabel {
+        let label = UILabel()
+        label.text = text
+        label.font = .systemFont(ofSize: size, weight: weight)
+        label.textColor = color
+        label.numberOfLines = 0
+        return label
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    static func button(
+        _ title: String, filled: Bool = false
+    ) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        button.setTitleColor(filled ? .white : gold, for: .normal)
+        button.backgroundColor = filled ? wine : .clear
+        button.layer.borderColor = gold.cgColor
+        button.layer.borderWidth = 1
+        button.layer.cornerRadius = 14
+        button.heightAnchor.constraint(equalToConstant: 50).isActive = true
+        return button
+    }
 
-    // Launcher is portrait-locked; the game window locks landscape.
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
-    override var prefersStatusBarHidden: Bool { true }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let wine = UIColor(red: 0.29, green: 0.05, blue: 0.09, alpha: 1)
-        let gold = UIColor(red: 0.79, green: 0.64, blue: 0.15, alpha: 1)
-        view.backgroundColor = UIColor(red: 0.04, green: 0.03, blue: 0.04, alpha: 1)
-
-        // Wine-red wash rising from the bottom, gold hairline above it.
+    /// Wine-wash + gold-hairline backdrop shared by every page.
+    static func installBackdrop(in view: UIView) {
+        view.backgroundColor = background
         let wash = UIView()
-        wash.backgroundColor = wine.withAlphaComponent(0.55)
+        wash.backgroundColor = wine.withAlphaComponent(0.45)
         wash.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(wash)
         let hairline = UIView()
@@ -50,235 +65,350 @@ final class LauncherViewController: UIViewController {
             wash.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             wash.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             wash.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            wash.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.34),
-            hairline.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
-            hairline.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
+            wash.heightAnchor.constraint(
+                equalTo: view.heightAnchor, multiplier: 0.30),
+            hairline.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: 28),
+            hairline.trailingAnchor.constraint(
+                equalTo: view.trailingAnchor, constant: -28),
             hairline.bottomAnchor.constraint(equalTo: wash.topAnchor),
             hairline.heightAnchor.constraint(equalToConstant: 1),
         ])
+    }
+}
 
+/// One launcher page: scrollable vertical stack of cards.
+class LauncherPageViewController: UIViewController {
+    let stack = UIStackView()
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        .portrait
+    }
+    override var prefersStatusBarHidden: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        LECTheme.installBackdrop(in: view)
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(
+                equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+            stack.bottomAnchor.constraint(
+                equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.leadingAnchor.constraint(
+                equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(
+                equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -24),
+        ])
+    }
+
+    @discardableResult
+    func addCard(title: String) -> UIStackView {
+        let card = UIView()
+        card.backgroundColor = LECTheme.card.withAlphaComponent(0.92)
+        card.layer.cornerRadius = 16
+        card.layer.borderColor = LECTheme.gold.withAlphaComponent(0.45).cgColor
+        card.layer.borderWidth = 1
+        let inner = UIStackView()
+        inner.axis = .vertical
+        inner.spacing = 10
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(inner)
+        NSLayoutConstraint.activate([
+            inner.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
+            inner.bottomAnchor.constraint(
+                equalTo: card.bottomAnchor, constant: -16),
+            inner.leadingAnchor.constraint(
+                equalTo: card.leadingAnchor, constant: 16),
+            inner.trailingAnchor.constraint(
+                equalTo: card.trailingAnchor, constant: -16),
+        ])
+        inner.addArrangedSubview(
+            LECTheme.label(title, size: 17, weight: .bold, color: LECTheme.gold))
+        stack.addArrangedSubview(card)
+        return inner
+    }
+
+    func showMessage(_ title: String, _ message: String) {
+        let alert = UIAlertController(
+            title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        present(alert, animated: true)
+    }
+}
+
+final class LauncherViewController: UIViewController {
+    private let onEnter: (() -> Void)?
+    private var pages: [LauncherPageViewController] = []
+    private var tabButtons: [UIButton] = []
+    private let contentView = UIView()
+    private var currentIndex = -1
+
+    init(onEnter: (() -> Void)?) {
+        self.onEnter = onEnter
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        .portrait
+    }
+    override var prefersStatusBarHidden: Bool { true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = LECTheme.background
+
+        let home = HomePageViewController(onEnter: onEnter)
+        let account = AccountPageViewController()
+        let version = VersionPageViewController()
+        let worlds = WorldsPageViewController()
+        let settings = SettingsPageViewController()
+        pages = [home, account, version, worlds, settings]
+        account.onGoToVersion = { [weak self] in self?.select(2) }
+        home.onGoToPage = { [weak self] index in self?.select(index) }
+
+        // Header: logo + wordmark.
         let logo = UIImageView(image: UIImage(named: "Logo"))
         logo.contentMode = .scaleAspectFit
-        logo.layer.cornerRadius = 28
+        logo.layer.cornerRadius = 10
         logo.clipsToBounds = true
-        logo.layer.borderColor = gold.withAlphaComponent(0.7).cgColor
+        logo.layer.borderColor = LECTheme.gold.withAlphaComponent(0.7).cgColor
         logo.layer.borderWidth = 1
+        let wordmark = LECTheme.label("LEC 启动器", size: 22, weight: .bold)
+        let header = UIStackView(arrangedSubviews: [logo, wordmark])
+        header.axis = .horizontal
+        header.spacing = 12
+        header.alignment = .center
+        header.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(header)
 
-        let title = UILabel()
-        title.text = "LEC 启动器"
-        title.font = .systemFont(ofSize: 34, weight: .bold)
-        title.textColor = .white
-        title.textAlignment = .center
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(contentView)
 
-        let subtitle = UILabel()
-        subtitle.text = "真标题画面 · 正版验证后国内源下载"
-        subtitle.font = .systemFont(ofSize: 15, weight: .regular)
-        subtitle.textColor = UIColor(white: 0.75, alpha: 1)
-        subtitle.textAlignment = .center
-
-        resourceLabel.font = .systemFont(ofSize: 14, weight: .regular)
-        resourceLabel.textColor = UIColor(white: 0.85, alpha: 1)
-        resourceLabel.textAlignment = .center
-        resourceLabel.numberOfLines = 0
-
-        let pick = UIButton(type: .system)
-        pick.setTitle("选择自备资源文件夹", for: .normal)
-        pick.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
-        pick.setTitleColor(gold, for: .normal)
-        pick.layer.borderColor = gold.cgColor
-        pick.layer.borderWidth = 1
-        pick.layer.cornerRadius = 14
-        pick.addTarget(self, action: #selector(pickResources), for: .touchUpInside)
-
-        let download = UIButton(type: .system)
-        download.setTitle("正版登录并下载资源（国内源）", for: .normal)
-        download.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
-        download.setTitleColor(.white, for: .normal)
-        download.backgroundColor = wine
-        download.layer.borderColor = gold.cgColor
-        download.layer.borderWidth = 1
-        download.layer.cornerRadius = 14
-        download.addTarget(self, action: #selector(startDownload), for: .touchUpInside)
-
-        downloadLabel.font = .systemFont(ofSize: 13, weight: .regular)
-        downloadLabel.textColor = UIColor(white: 0.85, alpha: 1)
-        downloadLabel.textAlignment = .center
-        downloadLabel.numberOfLines = 0
-        downloadLabel.isHidden = true
-        downloadBar.progressTintColor = gold
-        downloadBar.trackTintColor = UIColor(white: 0.25, alpha: 1)
-        downloadBar.isHidden = true
-
-        let enter = UIButton(type: .system)
-        enter.setTitle("进入游戏", for: .normal)
-        enter.titleLabel?.font = .systemFont(ofSize: 20, weight: .bold)
-        enter.setTitleColor(.white, for: .normal)
-        enter.backgroundColor = wine
-        enter.layer.borderColor = gold.cgColor
-        enter.layer.borderWidth = 1
-        enter.layer.cornerRadius = 16
-        enter.addTarget(self, action: #selector(enterGame), for: .touchUpInside)
-
-        let stack = UIStackView(arrangedSubviews: [logo, title, subtitle, resourceLabel, pick, download, downloadLabel, downloadBar, enter])
-        stack.axis = .vertical
-        stack.spacing = 18
-        stack.alignment = .center
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        // Bottom tab bar, self-drawn in the house style.
+        let tabBar = UIView()
+        tabBar.backgroundColor = UIColor(
+            red: 0.07, green: 0.04, blue: 0.06, alpha: 1)
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tabBar)
+        let tabLine = UIView()
+        tabLine.backgroundColor = LECTheme.gold
+        tabLine.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.addSubview(tabLine)
+        let titles = ["主页", "账号", "版本", "世界", "设置"]
+        let tabStack = UIStackView()
+        tabStack.axis = .horizontal
+        tabStack.distribution = .fillEqually
+        tabStack.translatesAutoresizingMaskIntoConstraints = false
+        tabBar.addSubview(tabStack)
+        for (index, title) in titles.enumerated() {
+            let button = UIButton(type: .system)
+            button.setTitle(title, for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+            button.tag = index
+            button.addTarget(
+                self, action: #selector(tabTapped(_:)), for: .touchUpInside)
+            tabButtons.append(button)
+            tabStack.addArrangedSubview(button)
+        }
         NSLayoutConstraint.activate([
-            logo.widthAnchor.constraint(equalToConstant: 132),
-            logo.heightAnchor.constraint(equalToConstant: 132),
-            pick.widthAnchor.constraint(equalToConstant: 280),
-            pick.heightAnchor.constraint(equalToConstant: 52),
-            download.widthAnchor.constraint(equalToConstant: 280),
-            download.heightAnchor.constraint(equalToConstant: 52),
-            downloadBar.widthAnchor.constraint(equalToConstant: 280),
-            enter.widthAnchor.constraint(equalToConstant: 280),
-            enter.heightAnchor.constraint(equalToConstant: 60),
-            stack.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
-            stack.leadingAnchor.constraint(
-                greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(
-                lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+            logo.widthAnchor.constraint(equalToConstant: 40),
+            logo.heightAnchor.constraint(equalToConstant: 40),
+            header.topAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
+            header.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: 24),
+            contentView.topAnchor.constraint(
+                equalTo: header.bottomAnchor, constant: 6),
+            contentView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentView.bottomAnchor.constraint(equalTo: tabBar.topAnchor),
+            tabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tabBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tabLine.topAnchor.constraint(equalTo: tabBar.topAnchor),
+            tabLine.leadingAnchor.constraint(equalTo: tabBar.leadingAnchor),
+            tabLine.trailingAnchor.constraint(equalTo: tabBar.trailingAnchor),
+            tabLine.heightAnchor.constraint(equalToConstant: 1),
+            tabStack.topAnchor.constraint(
+                equalTo: tabBar.topAnchor, constant: 8),
+            tabStack.leadingAnchor.constraint(equalTo: tabBar.leadingAnchor),
+            tabStack.trailingAnchor.constraint(equalTo: tabBar.trailingAnchor),
+            tabStack.bottomAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            tabStack.heightAnchor.constraint(equalToConstant: 44),
         ])
-        refreshResourceLabel()
+        select(0)
     }
 
-    @objc private func startDownload() {
-        guard !downloading else { return }
-        if ResourceDownloader.configuredClientID == nil {
-            // LEC's own Azure app registration id, entered once.
-            let alert = UIAlertController(
-                title: "微软应用 ID",
-                message: "正版验证需要 LEC 的微软应用（client）ID，填一次即可。",
-                preferredStyle: .alert)
-            alert.addTextField { $0.placeholder = "client ID" }
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            alert.addAction(UIAlertAction(title: "保存并继续", style: .default) { [weak self] _ in
-                if let text = alert.textFields?.first?.text, !text.isEmpty {
-                    ResourceDownloader.saveClientID(text)
-                    self?.runDownload()
-                }
-            })
-            present(alert, animated: true)
+    @objc private func tabTapped(_ sender: UIButton) {
+        select(sender.tag)
+    }
+
+    func select(_ index: Int) {
+        guard index != currentIndex, pages.indices.contains(index) else {
             return
         }
-        runDownload()
+        if currentIndex >= 0 {
+            let old = pages[currentIndex]
+            old.willMove(toParent: nil)
+            old.view.removeFromSuperview()
+            old.removeFromParent()
+        }
+        currentIndex = index
+        let page = pages[index]
+        addChild(page)
+        page.view.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(page.view)
+        NSLayoutConstraint.activate([
+            page.view.topAnchor.constraint(equalTo: contentView.topAnchor),
+            page.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            page.view.leadingAnchor.constraint(
+                equalTo: contentView.leadingAnchor),
+            page.view.trailingAnchor.constraint(
+                equalTo: contentView.trailingAnchor),
+        ])
+        page.didMove(toParent: self)
+        for (i, button) in tabButtons.enumerated() {
+            button.setTitleColor(
+                i == index ? LECTheme.gold : LECTheme.secondary,
+                for: .normal)
+        }
+    }
+}
+
+/// 主页: identity, readiness at a glance, enter game.
+final class HomePageViewController: LauncherPageViewController {
+    private let onEnter: (() -> Void)?
+    var onGoToPage: ((Int) -> Void)?
+    private let profileLabel = LECTheme.label("", size: 15)
+    private let resourceLabel = LECTheme.label("", size: 15)
+    private let tablesLabel = LECTheme.label("", size: 15)
+    private let worldsLabel = LECTheme.label("", size: 15)
+
+    init(onEnter: (() -> Void)?) {
+        self.onEnter = onEnter
+        super.init(nibName: nil, bundle: nil)
     }
 
-    private func runDownload() {
-        downloading = true
-        downloadLabel.isHidden = false
-        downloadBar.isHidden = false
-        downloadLabel.text = "准备正版验证…"
-        Task { [weak self] in
-            do {
-                try await ResourceDownloader.downloadTitleResources(
-                    onDeviceCode: { code, uri in
-                        DispatchQueue.main.async {
-                            UIPasteboard.general.string = code
-                            self?.downloadLabel.text =
-                                "在浏览器打开 \(uri) 输入代码 \(code)（已复制），登录你的微软正版账号"
-                            if let url = URL(string: uri) {
-                                UIApplication.shared.open(url)
-                            }
-                        }
-                    },
-                    onProgress: { progress in
-                        DispatchQueue.main.async {
-                            self?.downloadLabel.text = progress.stage
-                            if progress.fraction >= 0 {
-                                self?.downloadBar.setProgress(
-                                    Float(progress.fraction), animated: true)
-                            }
-                        }
-                    })
-                await MainActor.run {
-                    self?.downloading = false
-                    self?.refreshResourceLabel()
-                }
-            } catch {
-                await MainActor.run {
-                    self?.downloading = false
-                    self?.downloadLabel.text =
-                        "下载未完成：\(error.localizedDescription)（可重试，断点续传）"
-                }
-            }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let hero = addCard(title: "LEC")
+        let logo = UIImageView(image: UIImage(named: "Logo"))
+        logo.contentMode = .scaleAspectFit
+        logo.layer.cornerRadius = 24
+        logo.clipsToBounds = true
+        logo.layer.borderColor = LECTheme.gold.withAlphaComponent(0.7).cgColor
+        logo.layer.borderWidth = 1
+        logo.heightAnchor.constraint(equalToConstant: 120).isActive = true
+        hero.addArrangedSubview(logo)
+        let subtitle = LECTheme.label(
+            "真标题画面 · 正版验证后国内源下载 · 离线账号免登录游玩",
+            size: 14, color: LECTheme.secondary)
+        subtitle.textAlignment = .center
+        hero.addArrangedSubview(subtitle)
+
+        let status = addCard(title: "状态")
+        status.addArrangedSubview(profileLabel)
+        status.addArrangedSubview(resourceLabel)
+        status.addArrangedSubview(tablesLabel)
+        status.addArrangedSubview(worldsLabel)
+
+        let enter = LECTheme.button("进入游戏", filled: true)
+        enter.titleLabel?.font = .systemFont(ofSize: 20, weight: .bold)
+        enter.addTarget(self, action: #selector(enterGame), for: .touchUpInside)
+        stack.addArrangedSubview(enter)
+
+        let shortcuts = addCard(title: "快捷入口")
+        for (title, index) in [
+            ("账号与皮肤", 1), ("版本与资源下载", 2),
+            ("世界存档", 3), ("设置 / 日志 / 关于", 4),
+        ] {
+            let button = LECTheme.button(title)
+            button.tag = index
+            button.addTarget(
+                self, action: #selector(shortcut(_:)), for: .touchUpInside)
+            shortcuts.addArrangedSubview(button)
         }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        profileLabel.text = OfflineProfile.loadOrCreate().summary
+        resourceLabel.text = ResourceStatus.summary()
+        tablesLabel.text = DataTablePack.status().summary
+        let count = WorldsStore.list().count
+        worldsLabel.text = count == 0
+            ? "世界：暂无存档（可在「世界」页导入）"
+            : "世界：\(count) 个存档"
+    }
+
+    @objc private func shortcut(_ sender: UIButton) {
+        onGoToPage?(sender.tag)
     }
 
     @objc private func enterGame() {
         if let onEnter {
             onEnter()
         } else {
-            let alert = UIAlertController(
-                title: "引擎未接入",
-                message: "这是外壳构建，还不能进入游戏。",
-                preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "好", style: .default))
-            present(alert, animated: true)
+            showMessage("引擎未接入", "这是外壳构建，还不能进入游戏。")
         }
     }
+}
 
-    @objc private func pickResources() {
-        // System-native picker (SwiftUI importer reported dead on
-        // sideloaded apps); bookmark only, nothing copied or downloaded.
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder])
-        picker.delegate = self
-        picker.allowsMultipleSelection = false
-        present(picker, animated: true)
-    }
+/// Shared resource-readiness wording (picked folder wins over the
+/// downloaded root, same rule as main.swift).
+enum ResourceStatus {
+    static let bookmarkKey = "lec.resourcesFolderBookmark"
 
-    private func refreshResourceLabel() {
-        guard let url = rememberedFolder() else {
-            let downloaded = ResourceDownloader.downloadedRoot()
-            if ResourceRoot.check(downloaded).missing.isEmpty {
-                resourceLabel.text = "资源：已在线下载齐全\n重启 App 后点进入游戏即真标题画面"
-            } else {
-                resourceLabel.text = "资源：尚未下载，也未选择自备资源文件夹"
-            }
-            return
-        }
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        let root = ResourceRoot.detect(under: url)
-        let check = ResourceRoot.check(root)
-        if check.missing.isEmpty {
-            resourceLabel.text =
-                "资源「\(url.lastPathComponent)」：字体/语言/全景/界面齐全\n重启 App 后点进入游戏即真标题画面"
-        } else {
-            resourceLabel.text =
-                "资源「\(url.lastPathComponent)」缺：\(check.missing.joined(separator: "、"))\n请选择含 assets/minecraft 的资源根目录"
-        }
-    }
-
-    private func rememberedFolder() -> URL? {
-        guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else { return nil }
+    static func rememberedFolder() -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: bookmarkKey)
+        else { return nil }
         var isStale = false
         return try? URL(
             resolvingBookmarkData: data, options: [],
             relativeTo: nil, bookmarkDataIsStale: &isStale)
     }
-}
 
-extension LauncherViewController: UIDocumentPickerDelegate {
-    func documentPicker(
-        _ controller: UIDocumentPickerViewController,
-        didPickDocumentsAt urls: [URL]
-    ) {
-        guard let url = urls.first else { return }
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        if let data = try? url.bookmarkData(
-            options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
-        {
-            UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
+    static func summary() -> String {
+        if let url = rememberedFolder() {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            let check = ResourceRoot.check(ResourceRoot.detect(under: url))
+            if check.missing.isEmpty {
+                return "资源「\(url.lastPathComponent)」：字体/语言/全景/界面齐全"
+            }
+            return "资源「\(url.lastPathComponent)」缺："
+                + check.missing.joined(separator: "、")
         }
-        refreshResourceLabel()
+        let downloaded = ResourceDownloader.downloadedRoot()
+        if ResourceRoot.check(downloaded).missing.isEmpty {
+            return "资源：已在线下载齐全（重启 App 后进入即真标题）"
+        }
+        return "资源：尚未下载，也未选择自备资源文件夹"
     }
 }
-
 
 /// What the title screen reads from a user-provided resources root
 /// (engine title-only loader: UiResources over this directory).
@@ -288,11 +418,13 @@ extension LauncherViewController: UIDocumentPickerDelegate {
 enum ResourceRoot {
     static func detect(under url: URL) -> URL {
         let fm = FileManager.default
-        if fm.fileExists(atPath: url.appendingPathComponent("assets/minecraft").path) {
+        if fm.fileExists(
+            atPath: url.appendingPathComponent("assets/minecraft").path) {
             return url
         }
         let nested = url.appendingPathComponent("resources", isDirectory: true)
-        if fm.fileExists(atPath: nested.appendingPathComponent("assets/minecraft").path) {
+        if fm.fileExists(
+            atPath: nested.appendingPathComponent("assets/minecraft").path) {
             return nested
         }
         return url
@@ -309,11 +441,15 @@ enum ResourceRoot {
         // Font is the readability gate: without it text draws nothing.
         if !has("assets/minecraft/font/default.json") { missing.append("字体") }
         if !has("assets/minecraft/lang/en_us.json")
-            && !has("assets/minecraft/lang/zh_cn.json") { missing.append("语言") }
+            && !has("assets/minecraft/lang/zh_cn.json") {
+            missing.append("语言")
+        }
         if !has("assets/minecraft/textures/gui/title/background/panorama_0.png") {
             missing.append("全景图")
         }
-        if !has("assets/minecraft/textures/gui/sprites") { missing.append("界面图") }
+        if !has("assets/minecraft/textures/gui/sprites") {
+            missing.append("界面图")
+        }
         return Check(missing: missing)
     }
 }
