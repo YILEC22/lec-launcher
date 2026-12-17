@@ -77,6 +77,8 @@ struct lec_shell_callbacks {
      * needed including NUL. If > capacity, nothing is written. */
     size_t (*clipboard_read)(void *context, char *buffer, size_t capacity);
     int (*clipboard_write)(void *context, const char *text);
+    /* Present the portrait launcher home inside the run loop. */
+    int (*present_launcher)(void *context);
 };
 
 /* Launch configuration injected by the shell. Paths absolute UTF-8;
@@ -100,6 +102,8 @@ int lec_app_state(void);
  * With an embedded engine this never returns on success. */
 int lec_app_main(const struct lec_shell_callbacks *callbacks,
                  const struct lec_launch_config *config);
+/* Engine calls on first resumed: present launcher home once. */
+int lec_shell_present_launcher(void);
 /* Picker result; NULL path = cancelled. SHELL state only. */
 int lec_shell_provide_resources(const char *path);
 /* Terminal ERROR state + present_error callback. */

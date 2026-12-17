@@ -48,6 +48,9 @@ final class ShellCallbacks: NSObject {
             },
             clipboard_write: { context, text in
                 ShellCallbacks.from(context).clipboardWrite(text: text)
+            },
+            present_launcher: { context in
+                ShellCallbacks.from(context).presentLauncher()
             })
     }
 
@@ -90,6 +93,22 @@ final class ShellCallbacks: NSObject {
     private func releaseResourceAccess() {
         retainedURL?.stopAccessingSecurityScopedResource()
         retainedURL = nil
+    }
+
+    private var launcher: LauncherViewController?
+
+    /// Portrait launcher home over the landscape engine window, inside
+    /// winit's run loop. Enter dismisses it, revealing the engine.
+    private func presentLauncher() -> Int32 {
+        guard launcher == nil, let presenter else { return 1 }
+        let page = LauncherViewController(onEnter: { [weak self] in
+            self?.launcher?.dismiss(animated: true)
+            self?.launcher = nil
+        })
+        page.modalPresentationStyle = .fullScreen
+        launcher = page
+        presenter.present(page, animated: false)
+        return 0
     }
 
     private func presentError(message: UnsafePointer<CChar>?) {

@@ -1,0 +1,206 @@
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+index e8cd508..2c78a0f 100644
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -1433,6 +1433,18 @@ impl Loading {
+     }
+ 
+     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
++        // LEC title-only (zero-asset smoke): the boot screen is pure
++        // black and the empty panorama stays black, so neither proves
++        // a frame reached the screen. Draw LEC's visible placeholder
++        // instead, before and after the menu bundle arrives.
++        if self.menu.title_only {
++            let atlas = match &self.gui {
++                Some(gui) => &gui.atlas,
++                None => &self.boot,
++            };
++            horizon_client::ui_theme::draw_lec_placeholder(atlas, batch);
++            return;
++        }
+         let logs = horizon_client::logging::recent_lines();
+         let Some(gui) = &self.gui else {
+             // The pack's screens do not exist yet: the boot screen holds the
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index a9d0ccf..8e3257e 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -22,6 +22,36 @@ pub(super) fn leave_fullscreen_after(
+     }
+ }
+ 
++/// LEC boot-stage log: append one line to the file the bridge named
++/// in `LEC_BOOT_LOG` (Documents/home/lec-boot.log on device), so a
++/// black screen still leaves a stage trail. No-op when unset
++/// (desktop). Best-effort: never fails the frame.
++pub(super) fn lec_boot_log(message: &str) {
++    use std::io::Write;
++    let Ok(path) = std::env::var("LEC_BOOT_LOG") else {
++        return;
++    };
++    if let Ok(mut file) = std::fs::OpenOptions::new()
++        .create(true)
++        .append(true)
++        .open(path)
++    {
++        let _ = writeln!(file, "{message}");
++        let _ = file.flush();
++    }
++}
++
++/// Log the first successful render once per process.
++pub(super) fn lec_first_frame_log(width: u32, height: u32) {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    static LOGGED: AtomicBool = AtomicBool::new(false);
++    if !LOGGED.swap(true, Ordering::Relaxed) {
++        lec_boot_log(&format!(
++            "first frame render Ok: surface {width}x{height}"
++        ));
++    }
++}
++
+ pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {
+     if game.options.headless {
+         // No display to open winit's loop on: the game's own loop.
+@@ -113,6 +143,7 @@ impl Loading {
+         }
+     }
+     pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
++        lec_boot_log("loading resumed");
+         if self.window.is_some() {
+             return;
+         }
+@@ -166,6 +197,12 @@ impl Loading {
+             }
+         };
+         horizon_client::window::settle_created_fullscreen(&window, fullscreen);
++        // LEC product shell: portrait launcher home over this window,
++        // presented by the shell inside this run loop (plan A). The
++        // renderer build below takes a while; the launcher is what
++        // the user sees first, not a black window. Retried at the end
++        // of resumed if the window was not presentable yet.
++        horizon_threads::lec_present_launcher();
+         #[cfg(target_os = "windows")]
+         if let Some(hwnd) = hwnd(&window) {
+             horizon_threads::system_menu::suppress(hwnd);
+@@ -208,8 +245,17 @@ impl Loading {
+             shader_packs::picked_pack_shape(&self.settings).ray_tracing,
+             self.settings.horizon.ray_tracing,
+         ) {
+-            Ok(r) => self.renderer = Some(r),
++            Ok(r) => {
++                lec_boot_log(&format!(
++                    "loading renderer built: surface {}x{}, window {:?}",
++                    r.config.width,
++                    r.config.height,
++                    window.inner_size()
++                ));
++                self.renderer = Some(r);
++            }
+             Err(e) => {
++                lec_boot_log(&format!("loading renderer failed: {e}"));
+                 #[cfg(target_os = "windows")]
+                 if let Some(stop) = &boot_paint_stop {
+                     stop.store(true, std::sync::atomic::Ordering::Relaxed);
+@@ -228,6 +274,7 @@ impl Loading {
+         }
+ 
+         self.window = Some(window);
++        horizon_threads::lec_present_launcher();
+     }
+     pub(super) fn window_event(
+         &mut self,
+@@ -415,8 +462,9 @@ impl Loading {
+             match renderer.render(&frame) {
+                 Ok(true) if self.gui.is_some() && self.menu.pending.is_none() => {
+                     self.title_drawn = true;
++                    lec_first_frame_log(size[0], size[1]);
+                 }
+-                Ok(_) => {}
++                Ok(_) => lec_first_frame_log(size[0], size[1]),
+                 Err(e) => log::warn!("Horizon: loading screen frame failed: {e}"),
+             }
+         }
+diff --git a/crates/horizon-client/src/ui_theme.rs b/crates/horizon-client/src/ui_theme.rs
+index e8a6fd5..4c38491 100644
+--- a/crates/horizon-client/src/ui_theme.rs
++++ b/crates/horizon-client/src/ui_theme.rs
+@@ -766,6 +766,47 @@ pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
+     draw_boot_log(atlas, batch, logs);
+ }
+ 
++/// LEC title-only placeholder: proof-of-frame without any assets or
++/// fonts. Wine-red field with gold bars (the launcher's colours),
++/// drawn with the white sprite tinted via `batch.fill`, so a
++/// zero-asset start is visibly alive instead of the pure black the
++/// boot screen and the empty panorama both produce. LEC's own
++/// placeholder, not a menu: it goes away with title-only mode.
++pub fn draw_lec_placeholder(atlas: &HudAtlas, batch: &mut HudBatch) {
++    batch.fill(
++        atlas,
++        0.0,
++        0.0,
++        batch.width,
++        batch.height,
++        color::hex(0x4A0E18, 255),
++    );
++    let (w, h) = (batch.width, batch.height);
++    let gold = color::hex(0xC9A227, 255);
++    let bar_w = w * 0.42;
++    let x = (w - bar_w) / 2.0;
++    // Three stacked bars, the middle one longest: readable at a
++    // glance, unmistakably not a black screen.
++    for (i, frac) in [0.62_f32, 1.0, 0.78].into_iter().enumerate() {
++        let bw = bar_w * frac;
++        batch.fill(
++            atlas,
++            x + (bar_w - bw) / 2.0,
++            h * 0.44 + i as f32 * h * 0.055,
++            bw,
++            (h * 0.022).max(3.0),
++            gold,
++        );
++    }
++    // Thin gold frame inset from the edges.
++    let inset = (w.min(h) * 0.03).max(6.0);
++    let t = 2.0;
++    batch.fill(atlas, inset, inset, w - inset * 2.0, t, gold);
++    batch.fill(atlas, inset, h - inset - t, w - inset * 2.0, t, gold);
++    batch.fill(atlas, inset, inset, t, h - inset * 2.0, gold);
++    batch.fill(atlas, w - inset - t, inset, t, h - inset * 2.0, gold);
++}
++
+ /// The wordmark with its tagline, centred.
+ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
+     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
+diff --git a/crates/horizon-threads/src/lib.rs b/crates/horizon-threads/src/lib.rs
+index 70085bd..52e38b2 100644
+--- a/crates/horizon-threads/src/lib.rs
++++ b/crates/horizon-threads/src/lib.rs
+@@ -50,6 +50,26 @@ use std::sync::{
+ /// than a run should take; a value that isn't a positive number is ignored.
+ /// Each pool keeps its own share of the count (the streaming pool all but one,
+ /// far decoration a third of it).
++/// LEC product shell (iOS): ask the shell to present its portrait
++/// launcher home over the engine window. The symbol lives in
++/// lec-bridge, linked into the same app; this crate is where the
++/// unsafe extern belongs (horizon-client forbids unsafe code).
++/// No-op off iOS. Returns the bridge status (0 = presented).
++pub fn lec_present_launcher() -> i32 {
++    #[cfg(target_os = "ios")]
++    {
++        unsafe extern "C" {
++            fn lec_shell_present_launcher() -> std::ffi::c_int;
++        }
++        // SAFETY: bridge contract; call on the main thread only.
++        unsafe { lec_shell_present_launcher() }
++    }
++    #[cfg(not(target_os = "ios"))]
++    {
++        0
++    }
++}
++
+ pub fn worker_count() -> usize {
+     static COUNT: OnceLock<usize> = OnceLock::new();
+     *COUNT.get_or_init(|| {

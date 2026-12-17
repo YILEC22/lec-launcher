@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the iOS app with the Horizon engine core really linked in.
 #
-# Shape: prepare pinned upstream + LEC patches 0001-0008
+# Shape: prepare pinned upstream + LEC patches 0001-0009
 # (ci/prepare-upstream.sh), cargo-build lec-bridge with the `engine`
 # feature for aarch64-apple-ios (release; audio/controllers/extras off,
 # system allocator — see crates/lec-bridge/Cargo.toml), then xcodebuild
@@ -81,6 +81,8 @@ fi
 # _lec_app_main visible to nm after Release stripping; the engine is
 # reachable from it, so dead-strip keeps what the title path uses.
 # shellcheck disable=SC2086 # native_libs is rustc's own flag list
+bash ci/make-icon.sh
+
 xcodebuild \
   -project ios/LEC/LEC.xcodeproj \
   -target LEC \

@@ -117,6 +117,10 @@ pub struct LecShellCallbacks {
     /// `capacity`, nothing is written and the caller retries bigger.
     pub clipboard_read: Option<unsafe extern "C" fn(*mut c_void, *mut c_char, usize) -> usize>,
     pub clipboard_write: Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int>,
+    /// Present the portrait launcher home page inside the engine's
+    /// run loop (appended for the product shell; may be null in an
+    /// older table, checked via struct_size by the caller side).
+    pub present_launcher: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
 }
 
 // The table holds raw pointers; it is only ever touched on the main
@@ -351,7 +355,13 @@ mod boot_log {
 
     pub fn install(home: &std::path::Path) {
         let _ = std::fs::create_dir_all(home);
-        let _ = LOG_PATH.set(home.join("lec-boot.log"));
+        let path = home.join("lec-boot.log");
+        // The engine patch (0009) appends its stage lines
+        // (resumed / renderer built / first frame) to the same file;
+        // it finds it through this variable, set before the loop.
+        // SAFETY: single-threaded here, before UIApplicationMain.
+        unsafe { std::env::set_var("LEC_BOOT_LOG", &path) };
+        let _ = LOG_PATH.set(path);
         line("boot log installed");
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -523,6 +533,35 @@ fn fail_before_loop(message: &str) -> c_int {
         unsafe { lec_app_fail(c_message.as_ptr()) };
     }
     status::ENGINE_FAILED
+}
+
+/// Called by the engine patch on first `resumed`: present the
+/// portrait launcher home over the landscape engine window, once.
+/// "Enter game" on that page dismisses it. No-op without the
+/// callback. Main thread only.
+#[unsafe(no_mangle)]
+pub extern "C" fn lec_shell_present_launcher() -> c_int {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PRESENTED: AtomicBool = AtomicBool::new(false);
+    if PRESENTED.swap(true, Ordering::Relaxed) {
+        return status::OK;
+    }
+    #[cfg(feature = "engine")]
+    boot_log::line("presenting launcher home");
+    let (present, context) = callback_parts(|cb| (cb.present_launcher, cb.context));
+    match present {
+        // SAFETY: callback contract; main thread (event loop).
+        Some(present) => {
+            let result = unsafe { present(context) };
+            if result != status::OK {
+                // Window not presentable yet; allow a retry later in
+                // the same resumed.
+                PRESENTED.store(false, Ordering::Relaxed);
+            }
+            result
+        }
+        None => status::WRONG_STATE,
+    }
 }
 
 /// Picker result from the shell. `path` is the chosen resources folder, or

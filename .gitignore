@@ -34,3 +34,7 @@ assets/
 saves/
 resources/
 *.jar
+
+# 图标 PNG 由 ci/make-icon.sh 从 Logo.png.b64 生成，不入库
+/ios/LEC/LEC/Logo.png
+/ios/LEC/LEC/Assets.xcassets/AppIcon.appiconset/*.png

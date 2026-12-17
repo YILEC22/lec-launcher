@@ -79,3 +79,18 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   loading_renderer，约 0.3 秒、零帧）；主修在 lec-bridge 自写
   aarch64 大栈切换（mmap 256 MiB、同主线程切 sp 进引擎），本补丁是
   双保险，减小 renderer 构造的栈占用。
+- **0009 title-only 可见占位 + boot 阶段日志**：2026-12-17 真机
+  第二版实测横屏黑屏——零资产路径本来就画纯黑（boot 黑填充 +
+  无字体，gui 到达后空全景仍黑），黑屏无法区分「帧没上屏」与
+  「画的就是黑」。title-only 时改画 LEC 自写占位（酒红底 + 金色
+  矩形条 + 金框，`batch.fill` 白精灵染色，不需字体资产），gui
+  到达前后都画；同时 resumed / renderer 建成（含 surface 与
+  window 尺寸）/ 首帧 render Ok 三个阶段经桥接设的 `LEC_BOOT_LOG`
+  环境变量追加进 `lec-boot.log`。Info.plist 同轮开文件共享，
+  日志可从文件 App 导出。
+  同补丁在 loading `resumed` 建窗后经桥接
+  `lec_shell_present_launcher` 呈现竖屏红金启动页（方案 A：同
+  run loop 内模态，点「进入游戏」dismiss 露出横屏引擎占位；
+  启动页含 logo/标题/资源状态/选自备资源文件夹/进入入口，
+  LEC 自写界面）。资源选择目前只存 bookmark 并更新状态文案，
+  引擎 title-only 不读该文件夹，内容校验未做。

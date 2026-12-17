@@ -76,6 +76,8 @@ fi
 # SYMROOT, not -derivedDataPath: xcodebuild rejects -derivedDataPath
 # with -target unless a scheme is given (Skeleton #4, exit 64), and
 # this hand-written project has no shared scheme.
+bash ci/make-icon.sh
+
 xcodebuild \
   -project ios/LEC/LEC.xcodeproj \
   -target LEC \
