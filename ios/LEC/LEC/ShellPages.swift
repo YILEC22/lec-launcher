@@ -31,9 +31,10 @@ final class AccountPageViewController: LauncherPageViewController {
         avatarLabel.heightAnchor.constraint(equalToConstant: 96).isActive = true
         offline.addArrangedSubview(avatarLabel)
         offline.addArrangedSubview(profileLabel)
-        let rename = LECTheme.button("改名字")
-        rename.addTarget(self, action: #selector(rename), for: .touchUpInside)
-        offline.addArrangedSubview(rename)
+        let renameButton = LECTheme.button("改名字")
+        renameButton.addTarget(
+            self, action: #selector(rename), for: .touchUpInside)
+        offline.addArrangedSubview(renameButton)
         let slimRow = UIStackView(arrangedSubviews: [
             LECTheme.label("纤细体型", size: 15), slimSwitch,
         ])
@@ -69,9 +70,10 @@ final class AccountPageViewController: LauncherPageViewController {
         goDownload.addTarget(
             self, action: #selector(goVersion), for: .touchUpInside)
         genuine.addArrangedSubview(goDownload)
-        let logout = LECTheme.button("退出正版登录（清本机令牌）")
-        logout.addTarget(self, action: #selector(logout), for: .touchUpInside)
-        genuine.addArrangedSubview(logout)
+        let logoutButton = LECTheme.button("退出正版登录（清本机令牌）")
+        logoutButton.addTarget(
+            self, action: #selector(logout), for: .touchUpInside)
+        genuine.addArrangedSubview(logoutButton)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -608,14 +610,14 @@ final class SettingsPageViewController: LauncherPageViewController {
         logView.layer.cornerRadius = 10
         logView.heightAnchor.constraint(equalToConstant: 160).isActive = true
         log.addArrangedSubview(logView)
-        let exportLog = LECTheme.button("导出日志", filled: true)
-        exportLog.addTarget(
+        let exportLogButton = LECTheme.button("导出日志", filled: true)
+        exportLogButton.addTarget(
             self, action: #selector(exportLog), for: .touchUpInside)
-        log.addArrangedSubview(exportLog)
-        let copyLog = LECTheme.button("复制日志")
-        copyLog.addTarget(
+        log.addArrangedSubview(exportLogButton)
+        let copyLogButton = LECTheme.button("复制日志")
+        copyLogButton.addTarget(
             self, action: #selector(copyLog), for: .touchUpInside)
-        log.addArrangedSubview(copyLog)
+        log.addArrangedSubview(copyLogButton)
 
         let about = addCard(title: "关于")
         let appVersion = Bundle.main.object(
