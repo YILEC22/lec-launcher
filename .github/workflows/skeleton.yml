@@ -1,9 +1,10 @@
 name: Skeleton checks
 
 # This repository's own skeleton: static checks, the Rust bridge, and an
-# unsigned iOS shell build. None of this proves the engine runs, the app
-# installs on a device, or anything about gameplay — the shell currently
-# shows an honest "engine not embedded" screen.
+# unsigned iOS shell build (shell-only shape, engine feature off). None
+# of this proves the engine runs, the app installs on a device, or
+# anything about gameplay. The engine-linked build is the separate
+# manual workflow engine-app.yml.
 
 "on":
   push:
@@ -45,6 +46,11 @@ jobs:
           rustup default "$(read_pin rust_toolchain)"
           rustup target add aarch64-apple-ios
           rustc --version
+      # lec-bridge's optional engine feature path-depends into the
+      # upstream checkout; cargo needs those manifests present just to
+      # resolve the workspace, feature off included.
+      - name: Prepare pinned upstream + LEC patches
+        run: bash ci/prepare-upstream.sh
       - name: Host tests
         run: cargo test -p lec-bridge
       - name: iOS target check and static library
@@ -71,11 +77,11 @@ jobs:
           rustup target add aarch64-apple-ios
           rustc --version
       # Unsigned device build with liblec_bridge.a really linked in
-      # (ci/build-ios-shell.sh: cargo build + xcodebuild with
-      # LEC_BRIDGE_LINKED + nm check for _lec_app_main in the app).
-      # Green means the bridge links and main.swift takes the
-      # lec_app_main path; it does not mean the app signs, installs,
-      # or runs, and the engine is still not embedded.
+      # (ci/build-ios-shell.sh: prepare upstream, cargo build +
+      # xcodebuild with LEC_BRIDGE_LINKED + nm check for _lec_app_main
+      # in the app). Green means the shell-only bridge links and
+      # main.swift takes the lec_app_main path; it does not mean the
+      # app signs, installs, or runs. Engine-linked: engine-app.yml.
       - name: Build unsigned with bridge linked (smoke)
         run: SYMROOT="$RUNNER_TEMP/Build" bash ci/build-ios-shell.sh
       - name: Check for game files

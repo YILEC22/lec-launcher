@@ -1,0 +1,91 @@
+name: Engine app build
+
+# Manual only: a cold engine build is tens of minutes on a macOS
+# runner, so this is not a per-push gate. It fetches the pinned
+# Horizon baseline, applies LEC patches 0001-0007, builds lec-bridge
+# with the `engine` feature (audio/controllers/extras off, system
+# allocator) and links it into the unsigned iOS app
+# (ci/build-engine-app.sh). Green proves compile + link with the
+# engine core in the binary. It does not prove signing, installing,
+# launching, Metal presentation, or the title screen — those need a
+# device.
+#
+# No self-requeue loop (see engine-probe.yml): if a run is cancelled
+# while queued, press "Re-run jobs". The cargo cache is saved even on
+# failure so the rerun is not cold.
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-app
+  cancel-in-progress: false
+
+jobs:
+  engine-app:
+    name: unsigned iOS app with Horizon engine core linked
+    runs-on: macos-15-intel
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read pinned baseline
+        id: pin
+        run: |
+          read_pin() { sed -n "s/^$1 *= *\"\(.*\)\"$/\1/p" engine/UPSTREAM.toml | head -n 1; }
+          echo "commit=$(read_pin commit)" >> "$GITHUB_OUTPUT"
+          echo "toolchain=$(read_pin rust_toolchain)" >> "$GITHUB_OUTPUT"
+          cat engine/UPSTREAM.toml
+
+      - name: Install Rust toolchain and iOS target
+        run: |
+          rustup toolchain install "${{ steps.pin.outputs.toolchain }}" --profile minimal
+          rustup default "${{ steps.pin.outputs.toolchain }}"
+          rustup target add aarch64-apple-ios
+          rustc --version && cargo --version && xcodebuild -version
+
+      # Split restore/save so the cache is written even when the build
+      # fails: most of the dependency graph still compiled.
+      - name: Restore cargo cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-
+            engine-app-${{ steps.pin.outputs.commit }}-
+            engine-app-
+
+      - name: Build unsigned app with engine linked (smoke)
+        run: |
+          SYMROOT="$RUNNER_TEMP/Build" ENGINE_APP_OUT="$RUNNER_TEMP/engine-app" \
+            bash ci/build-engine-app.sh
+
+      - name: Check for game files
+        if: always()
+        run: bash ci/check-no-game-files.sh .
+
+      - name: Upload unsigned app
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lec-engine-app-unsigned-${{ steps.pin.outputs.commit }}
+          path: ${{ runner.temp }}/engine-app
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Save cargo cache even on failure
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.lock') }}-${{ github.run_id }}
