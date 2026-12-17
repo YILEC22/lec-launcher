@@ -26,7 +26,46 @@ LIB_DIR="$ROOT/target/aarch64-apple-ios/release"
 
 cargo build -p lec-bridge --target aarch64-apple-ios --release
 ls -l "$LIB_DIR/liblec_bridge.a"
-nm "$LIB_DIR/liblec_bridge.a" | grep -E ' T _lec_app_main$'
+
+# Symbol checks must not rely on Xcode's nm for Rust objects: its LLVM
+# is older than the pinned Rust toolchain's, so it errors out on the
+# static library even after printing the symbol, and pipefail turned
+# that into a script failure before xcodebuild (Skeleton #10). Use the
+# Rust toolchain's own llvm-nm (llvm-tools component, installed on
+# demand); fall back to system nm only if that is unavailable.
+NM_BIN=""
+resolve_nm() {
+  local sysroot host candidate
+  sysroot="$(rustc --print sysroot 2>/dev/null || true)"
+  host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+  candidate="$sysroot/lib/rustlib/$host/bin/llvm-nm"
+  if [ -n "$sysroot" ] && [ -n "$host" ] && [ -x "$candidate" ]; then
+    NM_BIN="$candidate"
+    return
+  fi
+  if command -v rustup >/dev/null 2>&1; then
+    rustup component add llvm-tools >/dev/null 2>&1 || true
+    if [ -n "$sysroot" ] && [ -n "$host" ] && [ -x "$candidate" ]; then
+      NM_BIN="$candidate"
+      return
+    fi
+  fi
+  NM_BIN="nm"
+}
+resolve_nm
+echo "symbol checker: $NM_BIN"
+
+# grep decides, nm's exit code does not: even llvm-nm warns about
+# symbol-less objects in the archive, and the fallback system nm may
+# error on newer LLVM objects after printing the symbol line.
+check_lec_app_main() {
+  ( set +o pipefail; "$NM_BIN" "$1" 2>/dev/null | grep -E ' T _lec_app_main$' )
+}
+
+if ! check_lec_app_main "$LIB_DIR/liblec_bridge.a"; then
+  echo "FAIL: _lec_app_main not in liblec_bridge.a" >&2
+  exit 1
+fi
 
 # SYMROOT, not -derivedDataPath: xcodebuild rejects -derivedDataPath
 # with -target unless a scheme is given (Skeleton #4, exit 64), and
@@ -51,7 +90,7 @@ if [ -z "$APP" ]; then
 fi
 echo "app: $APP"
 file "$APP/LEC"
-if ! nm "$APP/LEC" | grep -E ' T _lec_app_main$'; then
+if ! check_lec_app_main "$APP/LEC"; then
   echo "FAIL: _lec_app_main not in app binary; bridge not linked" >&2
   exit 1
 fi
