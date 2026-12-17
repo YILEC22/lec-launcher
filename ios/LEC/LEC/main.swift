@@ -9,10 +9,10 @@ import UIKit
 // (shell-only fallback). Once the engine is embedded, lec_app_main never
 // returns on success and the fallback below is unreachable.
 //
-// The bridge static library is not linked into this target yet, so the
-// call is behind LEC_BRIDGE_LINKED. Linking liblec_bridge.a plus that
-// compilation condition is the smoke-test step; until then CI compiles
-// exactly the fallback path.
+// The call is behind LEC_BRIDGE_LINKED: ci/build-ios-shell.sh links
+// liblec_bridge.a and defines it (the CI smoke build), while a plain
+// Xcode build without the Rust library compiles exactly the fallback
+// path.
 
 #if LEC_BRIDGE_LINKED
 let shellCallbacks = ShellCallbacks()

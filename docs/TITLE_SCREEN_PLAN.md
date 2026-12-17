@@ -156,7 +156,7 @@ None，永不 handoff，channel 关闭不误报 panic）→ 菜单门控：不�
 ## 验证顺序
 
 1. ~~探针 horizon-theme~~（已过）；~~mod-host/game iOS check~~（P4b/P4c 后已过，占位口径）。
-2. ~~外壳入口改造（方案 A 状态机）~~（2026-12-17 已落骨架：lec-bridge ABI v2 回调表 + Shell/Engine/Error 状态机，Swift 去 @main 走 main.swift，未链库时回退 UIKit 外壳；P5 建窗/exit/触控为 0007 草案，iOS check 过）+ 静态库链接进 App（待 CI 验 Swift 编译后做）。
+2. ~~外壳入口改造（方案 A 状态机）~~（2026-12-17 已落骨架：lec-bridge ABI v2 回调表 + Shell/Engine/Error 状态机，Swift 去 @main 走 main.swift，未链库时回退 UIKit 外壳；P5 建窗/exit/触控为 0007 草案，iOS check 过）+ 静态库链接进 App（Skeleton #8 Swift 编过后已备：ci/build-ios-shell.sh cargo 编桥 + LEC_BRIDGE_LINKED 链接 + nm 验 _lec_app_main，待 workflow 上传后 CI 验）。
 3. 零资产上屏冒烟：boot 画面 + redraw/present 测量 + 回前台 surface。
 4. 合成最小资产目录（自制 PNG + 最小 font/lang，不用 Mojang 文件）
    桌面/真机验 title-only 不退出、菜单可点（触控翻译后）。
