@@ -32,7 +32,7 @@
 //! 5. Crash/return-to-shell state machine: starting the engine twice in one
 //!    process must be designed, not assumed.
 
-use std::ffi::{c_char, c_int, CStr};
+use std::ffi::{CStr, c_char, c_int};
 use std::path::Path;
 
 /// ABI version of this header/implementation pair. Bump on any breaking
@@ -147,9 +147,7 @@ pub extern "C" fn lec_status_message(code: c_int) -> *const c_char {
         status::INVALID_ARGUMENT => c"invalid argument",
         status::ENGINE_NOT_EMBEDDED => c"engine is not embedded in this build yet",
         status::RESOURCES_MISSING => c"resources directory is missing",
-        status::RESOURCES_NOT_VERIFIED => {
-            c"resources directory exists but has not been verified"
-        }
+        status::RESOURCES_NOT_VERIFIED => c"resources directory exists but has not been verified",
         status::UNKNOWN_LIFECYCLE_EVENT => c"unknown lifecycle event",
         _ => c"unknown status code",
     };

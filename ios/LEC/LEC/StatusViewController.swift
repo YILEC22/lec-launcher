@@ -98,8 +98,11 @@ extension StatusViewController: UIDocumentPickerDelegate {
         guard let url = urls.first else { return }
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        // No .minimalBookmark: a minimal bookmark may not carry the
+        // security-scoped access the picker granted, which is the whole
+        // point of remembering this folder.
         if let data = try? url.bookmarkData(
-            options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
         {
             UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         }
