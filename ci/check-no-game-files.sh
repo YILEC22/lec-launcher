@@ -8,7 +8,13 @@ status=0
 for dir in "$@"; do
   [ -d "$dir" ] || continue
   # -iname covers case variants; .git internals are not build output.
-  found="$(find "$dir" -path '*/.git' -prune -o -type f \( \
+  # engine/upstream is the pinned Horizon checkout (gitignored, fetched
+  # by ci/prepare-upstream.sh): its own test fixtures are not LEC game
+  # files and must not fail this check (Skeleton #12). target/ is cargo
+  # build output. Everything else — LEC's own tree and any app bundle
+  # passed in — is still scanned.
+  found="$(find "$dir" \( -path '*/.git' -o -path '*/engine/upstream' \
+      -o -path '*/target' \) -prune -o -type f \( \
       -iname '*.jar' -o -iname '*.class' -o -iname 'server.jar' \
       -o -iname '*.mca' -o -iname '*.mcc' -o -iname 'level.dat' \
       -o -iname '*.nbt' -o -iname 'options.txt' \) -print)"
