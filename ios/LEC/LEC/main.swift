@@ -47,6 +47,14 @@ if let data = UserDefaults.standard.data(forKey: ShellCallbacks.bookmarkKey) {
         retainedResourcesURL = ResourceRoot.detect(under: url)
     }
 }
+// Downloaded resources (ownership-verified, domestic mirror) are
+// the fallback root when no folder was picked.
+if retainedResourcesURL == nil {
+    let downloaded = ResourceDownloader.downloadedRoot()
+    if ResourceRoot.check(downloaded).missing.isEmpty {
+        retainedResourcesURL = downloaded
+    }
+}
 let resourcesPath = retainedResourcesURL?.path
 
 let bridgeStatus: Int32 = gameDir.path.withCString { gamePath in

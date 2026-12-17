@@ -13,6 +13,7 @@
 		C3D4E5F630718293A4B5C6D7 /* ShellCallbacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F607318293A4B5C6D7E8 /* ShellCallbacks.swift */; };
 		F1A2B3C44D5E60718293A4B5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F2B3C4D55E60718293A4B5C6 /* Assets.xcassets */; };
 		A3B4C5D64E60718293A4B5C6 /* LauncherViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C5D6E74F60718293A4B5C6 /* LauncherViewController.swift */; };
+		D7E8F90162718293A4B5C6D7 /* ResourceDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8F9017262718293A4B5C6D7 /* ResourceDownloader.swift */; };
 		C5D6E7F85060718293A4B5C6 /* Logo.png in Resources */ = {isa = PBXBuildFile; fileRef = D6E7F8095160718293A4B5C6 /* Logo.png */; };
 /* End PBXBuildFile section */
 
@@ -26,6 +27,7 @@
 		342404D6430163A05DC1040E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F2B3C4D55E60718293A4B5C6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B4C5D6E74F60718293A4B5C6 /* LauncherViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherViewController.swift; sourceTree = "<group>"; };
+		E8F9017262718293A4B5C6D7 /* ResourceDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceDownloader.swift; sourceTree = "<group>"; };
 		D6E7F8095160718293A4B5C6 /* Logo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Logo.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -59,6 +61,7 @@
 				342404D6430163A05DC1040E /* Info.plist */,
 				F2B3C4D55E60718293A4B5C6 /* Assets.xcassets */,
 				B4C5D6E74F60718293A4B5C6 /* LauncherViewController.swift */,
+				E8F9017262718293A4B5C6D7 /* ResourceDownloader.swift */,
 				D6E7F8095160718293A4B5C6 /* Logo.png */,
 			);
 			path = LEC;
@@ -147,6 +150,7 @@
 				A1B2C3D42E5F60718293A4B5 /* main.swift in Sources */,
 				C3D4E5F630718293A4B5C6D7 /* ShellCallbacks.swift in Sources */,
 				A3B4C5D64E60718293A4B5C6 /* LauncherViewController.swift in Sources */,
+				D7E8F90162718293A4B5C6D7 /* ResourceDownloader.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

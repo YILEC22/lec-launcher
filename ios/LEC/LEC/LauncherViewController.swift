@@ -15,6 +15,9 @@ final class LauncherViewController: UIViewController {
 
     private let onEnter: (() -> Void)?
     private let resourceLabel = UILabel()
+    private let downloadLabel = UILabel()
+    private let downloadBar = UIProgressView(progressViewStyle: .bar)
+    private var downloading = false
 
     init(onEnter: (() -> Void)?) {
         self.onEnter = onEnter
@@ -68,7 +71,7 @@ final class LauncherViewController: UIViewController {
         title.textAlignment = .center
 
         let subtitle = UILabel()
-        subtitle.text = "真标题画面 · 自备资源（无资源时占位）"
+        subtitle.text = "真标题画面 · 正版验证后国内源下载"
         subtitle.font = .systemFont(ofSize: 15, weight: .regular)
         subtitle.textColor = UIColor(white: 0.75, alpha: 1)
         subtitle.textAlignment = .center
@@ -87,6 +90,25 @@ final class LauncherViewController: UIViewController {
         pick.layer.cornerRadius = 14
         pick.addTarget(self, action: #selector(pickResources), for: .touchUpInside)
 
+        let download = UIButton(type: .system)
+        download.setTitle("正版登录并下载资源（国内源）", for: .normal)
+        download.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
+        download.setTitleColor(.white, for: .normal)
+        download.backgroundColor = wine
+        download.layer.borderColor = gold.cgColor
+        download.layer.borderWidth = 1
+        download.layer.cornerRadius = 14
+        download.addTarget(self, action: #selector(startDownload), for: .touchUpInside)
+
+        downloadLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        downloadLabel.textColor = UIColor(white: 0.85, alpha: 1)
+        downloadLabel.textAlignment = .center
+        downloadLabel.numberOfLines = 0
+        downloadLabel.isHidden = true
+        downloadBar.progressTintColor = gold
+        downloadBar.trackTintColor = UIColor(white: 0.25, alpha: 1)
+        downloadBar.isHidden = true
+
         let enter = UIButton(type: .system)
         enter.setTitle("进入游戏", for: .normal)
         enter.titleLabel?.font = .systemFont(ofSize: 20, weight: .bold)
@@ -97,17 +119,20 @@ final class LauncherViewController: UIViewController {
         enter.layer.cornerRadius = 16
         enter.addTarget(self, action: #selector(enterGame), for: .touchUpInside)
 
-        let stack = UIStackView(arrangedSubviews: [logo, title, subtitle, resourceLabel, pick, enter])
+        let stack = UIStackView(arrangedSubviews: [logo, title, subtitle, resourceLabel, pick, download, downloadLabel, downloadBar, enter])
         stack.axis = .vertical
         stack.spacing = 18
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
-            logo.widthAnchor.constraint(equalToConstant: 168),
-            logo.heightAnchor.constraint(equalToConstant: 168),
+            logo.widthAnchor.constraint(equalToConstant: 132),
+            logo.heightAnchor.constraint(equalToConstant: 132),
             pick.widthAnchor.constraint(equalToConstant: 280),
             pick.heightAnchor.constraint(equalToConstant: 52),
+            download.widthAnchor.constraint(equalToConstant: 280),
+            download.heightAnchor.constraint(equalToConstant: 52),
+            downloadBar.widthAnchor.constraint(equalToConstant: 280),
             enter.widthAnchor.constraint(equalToConstant: 280),
             enter.heightAnchor.constraint(equalToConstant: 60),
             stack.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
@@ -118,6 +143,69 @@ final class LauncherViewController: UIViewController {
                 lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
         ])
         refreshResourceLabel()
+    }
+
+    @objc private func startDownload() {
+        guard !downloading else { return }
+        if ResourceDownloader.configuredClientID == nil {
+            // LEC's own Azure app registration id, entered once.
+            let alert = UIAlertController(
+                title: "微软应用 ID",
+                message: "正版验证需要 LEC 的微软应用（client）ID，填一次即可。",
+                preferredStyle: .alert)
+            alert.addTextField { $0.placeholder = "client ID" }
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "保存并继续", style: .default) { [weak self] _ in
+                if let text = alert.textFields?.first?.text, !text.isEmpty {
+                    ResourceDownloader.saveClientID(text)
+                    self?.runDownload()
+                }
+            })
+            present(alert, animated: true)
+            return
+        }
+        runDownload()
+    }
+
+    private func runDownload() {
+        downloading = true
+        downloadLabel.isHidden = false
+        downloadBar.isHidden = false
+        downloadLabel.text = "准备正版验证…"
+        Task { [weak self] in
+            do {
+                try await ResourceDownloader.downloadTitleResources(
+                    onDeviceCode: { code, uri in
+                        DispatchQueue.main.async {
+                            UIPasteboard.general.string = code
+                            self?.downloadLabel.text =
+                                "在浏览器打开 \(uri) 输入代码 \(code)（已复制），登录你的微软正版账号"
+                            if let url = URL(string: uri) {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                    },
+                    onProgress: { progress in
+                        DispatchQueue.main.async {
+                            self?.downloadLabel.text = progress.stage
+                            if progress.fraction >= 0 {
+                                self?.downloadBar.setProgress(
+                                    Float(progress.fraction), animated: true)
+                            }
+                        }
+                    })
+                await MainActor.run {
+                    self?.downloading = false
+                    self?.refreshResourceLabel()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.downloading = false
+                    self?.downloadLabel.text =
+                        "下载未完成：\(error.localizedDescription)（可重试，断点续传）"
+                }
+            }
+        }
     }
 
     @objc private func enterGame() {
@@ -144,7 +232,12 @@ final class LauncherViewController: UIViewController {
 
     private func refreshResourceLabel() {
         guard let url = rememberedFolder() else {
-            resourceLabel.text = "资源：尚未选择自备资源文件夹"
+            let downloaded = ResourceDownloader.downloadedRoot()
+            if ResourceRoot.check(downloaded).missing.isEmpty {
+                resourceLabel.text = "资源：已在线下载齐全\n重启 App 后点进入游戏即真标题画面"
+            } else {
+                resourceLabel.text = "资源：尚未下载，也未选择自备资源文件夹"
+            }
             return
         }
         let accessing = url.startAccessingSecurityScopedResource()
