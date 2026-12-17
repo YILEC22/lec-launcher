@@ -78,6 +78,19 @@ def check_plist() -> None:
     print("plist ok: ios/LEC/LEC/Info.plist")
 
 
+def check_workflow_script_refs() -> None:
+    """Every ci/*.sh a workflow invokes must exist in the repo.
+
+    Catches the workflow/scripts landing out of sync (workflow files
+    travel via the GitHub website, scripts via the connector)."""
+    import re
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for ref in sorted(set(re.findall(r"ci/[\w.-]+\.sh", path.read_text()))):
+            if not (ROOT / ref).is_file():
+                errors.append(f"{path.name}: references missing {ref}")
+    print("workflow ci/ script references ok")
+
+
 def check_shell() -> None:
     for path in sorted((ROOT / "ci").glob("*.sh")):
         result = subprocess.run(["bash", "-n", str(path)],
@@ -108,6 +121,7 @@ if __name__ == "__main__":
     check_yaml()
     check_toml()
     check_plist()
+    check_workflow_script_refs()
     check_shell()
     check_pbxproj_references()
     if errors:

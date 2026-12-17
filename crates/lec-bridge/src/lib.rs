@@ -7,9 +7,15 @@
 //! run, so the Swift entry can fall back to the shell-only UIKit app.
 //! With `engine` (ci/build-engine-app.sh) that return is gone:
 //! `lec_app_main` hands the injected paths to the patched Horizon
-//! engine core (`horizon_game::run_client`, title-only first) and
-//! never returns on success. Linking is CI-verified; running on a
-//! device is not yet.
+//! engine core (`horizon_game::run_client`) and never returns on
+//! success. The mode is decided here, authoritatively: a complete
+//! prepared resources root (manifest schema 7 + computed tables +
+//! font + `data/`, see [`prepared`]) starts full (`title_only =
+//! false`, world entry open); anything else falls back to title-only
+//! and the boot log names what is missing, so a half-prepared root
+//! never dies pre-loop on the manifest gate. The shell's own判定
+//! (Swift `LaunchPlan`) is the UI prediction of the same rule.
+//! Linking is CI-verified; full start on a device is not yet.
 //!
 //! Ownership (plan A, docs/TITLE_SCREEN_PLAN.md): winit's iOS `run_app`
 //! calls `UIApplicationMain` itself and never returns, and panics if UIKit
@@ -47,6 +53,8 @@ use std::sync::Mutex;
 /// change to the C surface; the shell checks it at startup.
 /// v2: callback table + `lec_app_main` ownership (plan A).
 pub const ABI_VERSION: u32 = 2;
+
+pub mod touch;
 
 pub mod status {
     use std::ffi::c_int;
@@ -129,6 +137,11 @@ unsafe impl Send for LecShellCallbacks {}
 
 /// Launch configuration injected by the shell. All paths absolute UTF-8;
 /// `resources_dir` may be null (shell state asks via the picker first).
+///
+/// Layout is append-only within ABI v2: `player_name` / `player_slim`
+/// were appended for the offline character card, and a table built
+/// against the older header (smaller `struct_size`, ending after
+/// `title_only`) is still accepted with those fields defaulted.
 #[repr(C)]
 pub struct LecLaunchConfig {
     pub struct_size: u32,
@@ -138,8 +151,22 @@ pub struct LecLaunchConfig {
     pub game_dir: *const c_char,
     /// Writable home for logs/crash reports.
     pub home_dir: *const c_char,
-    /// Non-zero: stop at the title screen, need no data tables.
+    /// Shell's requested mode: non-zero asks for title-only. The
+    /// bridge re-checks the root and decides the effective mode (a
+    /// complete root starts full even if the shell asked title-only,
+    /// an incomplete root never starts full); the boot log records
+    /// both. Kept so the shell prediction stays visible in logs.
     pub title_only: c_int,
+    /// Appended (offline card): player name, or null. Validated
+    /// 3-16 chars `[A-Za-z0-9_]` here; invalid becomes `None` (the
+    /// engine keeps its generated offline name) and is logged. The
+    /// engine derives the offline UUID from this name; the card's
+    /// stored UUID is display-only and never consumed.
+    pub player_name: *const c_char,
+    /// Appended (offline card): -1 unknown (UUID-default body),
+    /// 0 classic/wide, 1 slim. Threaded to the default-skin model
+    /// choice by patch 0013; a custom skin file is not wired.
+    pub player_slim: c_int,
 }
 
 struct Bridge {
@@ -147,6 +174,7 @@ struct Bridge {
     started: bool,
     callbacks: Option<LecShellCallbacks>,
     resources_dir: Option<String>,
+    home_dir: Option<String>,
     error_message: Option<String>,
 }
 
@@ -155,13 +183,14 @@ static BRIDGE: Mutex<Bridge> = Mutex::new(Bridge {
     started: false,
     callbacks: None,
     resources_dir: None,
+    home_dir: None,
     error_message: None,
 });
 
 #[cfg(not(feature = "engine"))]
 const VERSION: &CStr = c"lec-bridge 0.2.0 (engine not embedded)";
 #[cfg(feature = "engine")]
-const VERSION: &CStr = c"lec-bridge 0.2.0 (Horizon engine core embedded, title-only)";
+const VERSION: &CStr = c"lec-bridge 0.3.0 (Horizon engine core embedded, full/title start)";
 
 /// Returns the C ABI version. Never fails.
 #[unsafe(no_mangle)]
@@ -212,12 +241,17 @@ pub unsafe extern "C" fn lec_app_main(
     }
     // SAFETY: caller contract above.
     let (callbacks, config) = unsafe { (&*callbacks, &*config) };
+    // Append-only config: the pre-card header ended after
+    // `title_only`; anything at least that large is accepted and the
+    // appended fields default when absent.
+    let config_min = std::mem::offset_of!(LecLaunchConfig, player_name);
     if callbacks.abi_version != ABI_VERSION
         || (callbacks.struct_size as usize) < std::mem::size_of::<LecShellCallbacks>()
-        || (config.struct_size as usize) < std::mem::size_of::<LecLaunchConfig>()
+        || (config.struct_size as usize) < config_min
     {
         return status::INVALID_ARGUMENT;
     }
+    let config_has_card = (config.struct_size as usize) >= std::mem::size_of::<LecLaunchConfig>();
     // The picker and error page are the minimum shell surface plan A
     // needs; without them the loop could neither ask for resources nor
     // report a terminal error.
@@ -237,6 +271,23 @@ pub unsafe extern "C" fn lec_app_main(
         Err(()) => return status::INVALID_ARGUMENT,
     };
     let title_only = config.title_only != 0;
+    let player_name = if config_has_card {
+        match unsafe { opt_cstr(config.player_name) } {
+            Ok(v) => v,
+            Err(()) => return status::INVALID_ARGUMENT,
+        }
+    } else {
+        None
+    };
+    let player_slim = if config_has_card {
+        match config.player_slim {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    } else {
+        None
+    };
 
     let Ok(mut bridge) = BRIDGE.lock() else {
         return status::WRONG_STATE;
@@ -250,18 +301,33 @@ pub unsafe extern "C" fn lec_app_main(
     // table (pointers + fn pointers) is the intended handover.
     bridge.callbacks = Some(unsafe { std::ptr::read(callbacks) });
     bridge.resources_dir = resources_dir.clone();
+    bridge.home_dir = home_dir.clone();
     drop(bridge);
 
     #[cfg(not(feature = "engine"))]
     {
-        let _ = (resources_dir, game_dir, home_dir, title_only);
+        let _ = (
+            resources_dir,
+            game_dir,
+            home_dir,
+            title_only,
+            player_name,
+            player_slim,
+        );
         // Shell-only build: hand control back before UIApplicationMain
         // so the UIKit fallback can run.
         status::ENGINE_NOT_EMBEDDED
     }
     #[cfg(feature = "engine")]
     {
-        run_embedded_engine(resources_dir, game_dir, home_dir, title_only)
+        run_embedded_engine(
+            resources_dir,
+            game_dir,
+            home_dir,
+            title_only,
+            player_name,
+            player_slim,
+        )
     }
 }
 
@@ -274,7 +340,9 @@ fn run_embedded_engine(
     resources_dir: Option<String>,
     game_dir: Option<String>,
     home_dir: Option<String>,
-    title_only: bool,
+    requested_title_only: bool,
+    player_name: Option<String>,
+    player_slim: Option<bool>,
 ) -> c_int {
     use std::path::PathBuf;
     let (Some(game_dir), Some(home_dir)) = (game_dir, home_dir) else {
@@ -313,7 +381,58 @@ fn run_embedded_engine(
         bridge.state = app_state::ENGINE;
     }
     let home = PathBuf::from(home_dir);
+    touch::lec_touch_register();
     boot_log::install(&home);
+    // A previous run's terminal error must not haunt this run's
+    // launcher home; failures below rewrite the file.
+    let _ = std::fs::remove_file(home.join(LAST_ERROR_FILE));
+    // Effective mode, decided here (see crate docs): complete root
+    // -> full start, anything else -> title-only with the missing
+    // pieces named. Never hand `run_client` a full start it would
+    // refuse pre-loop for a missing manifest.
+    let check = prepared::check(&resources);
+    let title_only = !check.is_complete();
+    boot_log::line(&format!(
+        "launch mode: {} (shell requested {}); resources={}",
+        if title_only { "title-only" } else { "full" },
+        if requested_title_only {
+            "title-only"
+        } else {
+            "full"
+        },
+        resources.display()
+    ));
+    if title_only {
+        boot_log::line(&format!(
+            "full start not available, missing: {}",
+            check.missing.join(", ")
+        ));
+    } else if let Some(version) = &check.minecraft_version {
+        boot_log::line(&format!("prepared resources: Minecraft {version}"));
+    }
+    let player_name = match player_name {
+        Some(name) if valid_player_name(&name) => {
+            boot_log::line(&format!(
+                "offline player: {name} (slim={})",
+                match player_slim {
+                    Some(true) => "yes",
+                    Some(false) => "no",
+                    None => "uuid-default",
+                }
+            ));
+            Some(name)
+        }
+        Some(name) => {
+            boot_log::line(&format!(
+                "offline player name {name:?} invalid (3-16 [A-Za-z0-9_]);                  engine keeps its generated offline name"
+            ));
+            None
+        }
+        None => {
+            boot_log::line("offline player: none injected; engine generated name");
+            None
+        }
+    };
     boot_log::line("lec_app_main: entering engine on big stack");
     // Main-thread stack: device-measured 2026-12-17 — first launch died
     // with EXC_BAD_ACCESS (Stack Guard) on the main thread inside
@@ -327,7 +446,9 @@ fn run_embedded_engine(
         resources,
         game_dir,
         home,
-        player_name: None,
+        player_name,
+        // Patch 0013: offline card body type -> default-skin model.
+        player_slim,
         title_only,
     };
     match big_stack::run(move || horizon_game::run_client(launch)) {
@@ -343,11 +464,20 @@ fn run_embedded_engine(
     }
 }
 
+/// Terminal-error file beside the boot log. `present_error` cannot
+/// always show pre-loop (no presenter exists before
+/// `UIApplicationMain`), so the shell's launcher home reads this
+/// file in the fallback and after in-loop failures: the error page
+/// is the launcher with the reason on it, never a black screen.
+pub const LAST_ERROR_FILE: &str = "lec-last-error.txt";
+
 /// Boot log + panic hook: appends stage lines to
 /// `<home>/lec-boot.log` (Documents/home on device, exportable via the
 /// Files app) so a first-launch death leaves evidence. Best-effort:
-/// logging must never take the app down with it.
-#[cfg(feature = "engine")]
+/// logging must never take the app down with it. Compiled in every
+/// shape so `lec_app_fail` can record the last error; `install` is
+/// engine-path only and `line` is a no-op before it.
+#[cfg_attr(not(feature = "engine"), allow(dead_code))]
 mod boot_log {
     use std::io::Write;
     use std::path::PathBuf;
@@ -368,8 +498,16 @@ mod boot_log {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             line(&format!("panic: {info}"));
+            write_last_error(&format!("engine panic: {info}"));
             previous(info);
         }));
+    }
+
+    pub fn write_last_error(message: &str) {
+        let Some(path) = LOG_PATH.get() else { return };
+        if let Some(home) = path.parent() {
+            let _ = std::fs::write(home.join(super::LAST_ERROR_FILE), message);
+        }
     }
 
     pub fn line(message: &str) {
@@ -383,6 +521,138 @@ mod boot_log {
             let _ = file.flush();
         }
     }
+}
+
+/// Complete prepared-resources判定, mirrored in Swift
+/// (`PreparedRoot.check` in PlayerAndTables.swift) for UI wording.
+/// The bridge copy is authoritative for the launch mode. A root is
+/// complete when it holds the manifest (schema 7), every computed
+/// table a finished preparation has, the title font, and `data/`.
+/// This is a presence/shape gate, not content verification: table
+/// hashes were verified at import/assembly time, and the engine's
+/// own loader remains the judge of contents (its failures land in
+/// the boot log via patch 0013).
+pub mod prepared {
+    use std::path::Path;
+
+    /// Manifest layout this engine reads (`horizon_prepare::SCHEMA`).
+    pub const MANIFEST_SCHEMA: i64 = 7;
+
+    /// Computed tables at the root / under `worldgen` (upstream
+    /// `horizon-prepare` TABLES, 22 with `worldgen/block_flags.json`;
+    /// the shell calls them "21 + block_flags").
+    pub const REQUIRED_TABLES: [&str; 22] = [
+        "attributes.json",
+        "block-behaviours.json",
+        "cached-collision.nbt",
+        "command-registries.json",
+        "commands.json",
+        "creative-inventory.json",
+        "damage-catalog.json",
+        "datafix-tables.json",
+        "entity-models.json",
+        "entity-types.json",
+        "facts.json",
+        "gameplay-facts.json",
+        "items.json",
+        "landing-definitions.json",
+        "mob-data.json",
+        "model-states.json",
+        "movement-properties.nbt",
+        "occlusion.nbt",
+        "player-float-ids.json",
+        "registries.json",
+        "render-definitions.json",
+        "worldgen/block_flags.json",
+    ];
+
+    #[derive(Debug, Default)]
+    pub struct Check {
+        /// Human-readable missing pieces, empty when complete.
+        pub missing: Vec<String>,
+        pub minecraft_version: Option<String>,
+    }
+
+    impl Check {
+        pub fn is_complete(&self) -> bool {
+            self.missing.is_empty()
+        }
+    }
+
+    pub fn check(root: &Path) -> Check {
+        let mut missing = Vec::new();
+        let mut minecraft_version = None;
+        let manifest_path = root.join("horizon-resources.json");
+        match std::fs::read_to_string(&manifest_path) {
+            Ok(text) => {
+                match json_int_field(&text, "schema") {
+                    Some(MANIFEST_SCHEMA) => {}
+                    Some(other) => missing.push(format!(
+                        "horizon-resources.json schema={MANIFEST_SCHEMA} (found {other})"
+                    )),
+                    None => missing
+                        .push("horizon-resources.json schema=7 (unreadable manifest)".to_string()),
+                }
+                minecraft_version = json_string_field(&text, "minecraft");
+            }
+            Err(_) => missing.push("horizon-resources.json".to_string()),
+        }
+        for table in REQUIRED_TABLES {
+            let path = root.join(table);
+            let present = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0);
+            if !present {
+                missing.push(table.to_string());
+            }
+        }
+        // Worldgen preset layouts: either single file or folder
+        // (upstream `missing_required` accepts either).
+        let presets = root.join("worldgen/presets.json").is_file();
+        let biome_params = std::fs::read_dir(root.join("worldgen/biome_parameters"))
+            .is_ok_and(|mut entries| entries.next().is_some());
+        if !presets && !biome_params {
+            missing.push("worldgen/presets.json (or worldgen/biome_parameters/)".to_string());
+        }
+        if !root.join("assets/minecraft/font/default.json").is_file() {
+            missing.push("assets/minecraft/font/default.json".to_string());
+        }
+        if !root.join("data/minecraft").is_dir() {
+            missing.push("data/minecraft/".to_string());
+        }
+        Check {
+            missing,
+            minecraft_version,
+        }
+    }
+
+    /// First `"key": <int>` in a flat-ish JSON document. The
+    /// manifest is machine-written with top-level `schema` /
+    /// `minecraft`; this deliberately avoids a JSON dependency in
+    /// the bridge for two fields. Not a general JSON parser.
+    fn json_int_field(text: &str, key: &str) -> Option<i64> {
+        let needle = format!("\"{key}\"");
+        let rest = &text[text.find(&needle)? + needle.len()..];
+        let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+        let digits: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '-')
+            .collect();
+        digits.parse().ok()
+    }
+
+    fn json_string_field(text: &str, key: &str) -> Option<String> {
+        let needle = format!("\"{key}\"");
+        let rest = &text[text.find(&needle)? + needle.len()..];
+        let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+        let rest = rest.strip_prefix('"')?;
+        let end = rest.find('"')?;
+        Some(rest[..end].to_string())
+    }
+}
+
+/// Offline player name shape (shell rule, re-checked here because
+/// the name crosses the ABI): 3-16 chars, letters/digits/underscore.
+pub fn valid_player_name(name: &str) -> bool {
+    (3..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// Run a closure on this same thread switched onto a large mmap'd
@@ -514,7 +784,6 @@ mod big_stack {
     }
 }
 
-#[cfg(feature = "engine")]
 fn callback_parts<T>(pick: impl FnOnce(&LecShellCallbacks) -> T) -> T
 where
     T: Default,
@@ -546,11 +815,9 @@ pub extern "C" fn lec_shell_present_launcher() -> c_int {
     use std::sync::atomic::{AtomicBool, Ordering};
     static PRESENTED: AtomicBool = AtomicBool::new(false);
     if PRESENTED.swap(true, Ordering::Relaxed) {
-        #[cfg(feature = "engine")]
         boot_log::line("present_launcher: already presented");
         return status::OK;
     }
-    #[cfg(feature = "engine")]
     boot_log::line("presenting launcher home");
     let (present, context) = callback_parts(|cb| (cb.present_launcher, cb.context));
     let result = match present {
@@ -569,9 +836,223 @@ pub extern "C" fn lec_shell_present_launcher() -> c_int {
             status::WRONG_STATE
         }
     };
-    #[cfg(feature = "engine")]
     boot_log::line(&format!("present_launcher returned {result}"));
     result
+}
+
+/// Assembly progress callback: `fraction` 0..=1 for progress, -1
+/// for a log line (`message` non-null). Called on the assembling
+/// thread; the shell hops to the main queue for UI.
+pub type LecProgressFn = Option<unsafe extern "C" fn(*mut c_void, f64, *const c_char)>;
+
+/// On-device assembly (engine build only): combine the user's
+/// computed-table pack with their own verified client jar, asset
+/// index and asset-object store into a prepared resources root at
+/// `out_dir`, via upstream `horizon_prepare::facts::assemble`
+/// (pure Rust, no Java). The table pack's manifest pins the client
+/// jar by SHA-256; a mismatch is refused by assemble itself and
+/// reported through `error_buffer` — version pinning is not
+/// bypassable from here. Nothing is downloaded and no game file is
+/// bundled: every input was imported or ownership-verified by the
+/// shell beforehand.
+///
+/// The shell owns staging discipline (assemble into a staging dir,
+/// verify with the complete-root判定, then swap) and free-space
+/// checks; this entry only validates that inputs exist and runs
+/// the assembly. Synchronous and slow (hundreds of MB): call it off
+/// the main thread. Safe to call while the launcher is presented
+/// inside the engine run loop; it does not touch engine state.
+///
+/// Returns OK, ENGINE_NOT_EMBEDDED (shell-only build),
+/// INVALID_ARGUMENT (null/empty path), RESOURCES_MISSING (an input
+/// does not exist), or ENGINE_FAILED (assembly refused/failed;
+/// reason in `error_buffer` when provided).
+///
+/// # Safety
+/// Path arguments must be null or valid NUL-terminated C strings;
+/// `error_buffer` must be null or writable for `error_capacity`
+/// bytes; `progress`/`context` must stay valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lec_assemble_resources(
+    facts_zip: *const c_char,
+    client_jar: *const c_char,
+    asset_index: *const c_char,
+    assets_dir: *const c_char,
+    out_dir: *const c_char,
+    progress: LecProgressFn,
+    context: *mut c_void,
+    error_buffer: *mut c_char,
+    error_capacity: usize,
+) -> c_int {
+    let paths = [
+        ("facts pack", facts_zip),
+        ("client jar", client_jar),
+        ("asset index", asset_index),
+        ("asset store", assets_dir),
+        ("output dir", out_dir),
+    ];
+    let mut owned: Vec<String> = Vec::with_capacity(paths.len());
+    for (name, ptr) in paths {
+        match unsafe { opt_cstr(ptr) } {
+            Ok(Some(value)) => owned.push(value),
+            _ => {
+                write_error(
+                    error_buffer,
+                    error_capacity,
+                    &format!("{name} path missing"),
+                );
+                return status::INVALID_ARGUMENT;
+            }
+        }
+    }
+    let [facts, jar, index, assets, out] = owned
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("five paths checked above"));
+    for (name, path) in [
+        ("facts pack", &facts),
+        ("client jar", &jar),
+        ("asset index", &index),
+    ] {
+        if !Path::new(path).is_file() {
+            write_error(
+                error_buffer,
+                error_capacity,
+                &format!("{name} not found: {path}"),
+            );
+            return status::RESOURCES_MISSING;
+        }
+    }
+    if !Path::new(&assets).is_dir() {
+        // An empty store still assembles (optional panorama/font/
+        // language imports log and skip); create it rather than
+        // refusing a root the jar alone can mostly fill.
+        if let Err(error) = std::fs::create_dir_all(&assets) {
+            write_error(
+                error_buffer,
+                error_capacity,
+                &format!("asset store {assets}: {error}"),
+            );
+            return status::RESOURCES_MISSING;
+        }
+    }
+    #[cfg(not(feature = "engine"))]
+    {
+        let _ = (facts, jar, index, assets, out, progress, context);
+        write_error(
+            error_buffer,
+            error_capacity,
+            "assembly needs the engine build (horizon-prepare not embedded)",
+        );
+        status::ENGINE_NOT_EMBEDDED
+    }
+    #[cfg(feature = "engine")]
+    {
+        assemble_impl(
+            &facts,
+            &jar,
+            &index,
+            &assets,
+            &out,
+            progress,
+            context,
+            error_buffer,
+            error_capacity,
+        )
+    }
+}
+
+#[cfg(feature = "engine")]
+#[allow(clippy::too_many_arguments)]
+fn assemble_impl(
+    facts: &str,
+    jar: &str,
+    index: &str,
+    assets: &str,
+    out: &str,
+    progress: LecProgressFn,
+    context: *mut c_void,
+    error_buffer: *mut c_char,
+    error_capacity: usize,
+) -> c_int {
+    use std::path::PathBuf;
+    // The callback context crosses into assemble's worker threads
+    // (pool::map); the shell contract keeps it valid for the call
+    // and its progress handler must be thread-safe (hop queues).
+    struct SendContext(*mut c_void);
+    // SAFETY: shell contract above.
+    unsafe impl Send for SendContext {}
+    unsafe impl Sync for SendContext {}
+    let context = SendContext(context);
+    let report = |fraction: f64, message: Option<&str>| {
+        if let Some(progress) = progress {
+            let c_message = message.and_then(|m| std::ffi::CString::new(m).ok());
+            // SAFETY: callback contract; message valid for the call.
+            unsafe {
+                progress(
+                    context.0,
+                    fraction,
+                    c_message.as_ref().map_or(std::ptr::null(), |m| m.as_ptr()),
+                )
+            };
+        }
+    };
+    let log = |message: &str| {
+        boot_log::line(&format!("assemble: {message}"));
+        report(-1.0, Some(message));
+    };
+    let progress_fn = |fraction: f32| report(f64::from(fraction), None);
+    let sources = horizon_prepare::facts::Sources {
+        facts: &PathBuf::from(facts),
+        client_jar: &PathBuf::from(jar),
+        asset_index: &PathBuf::from(index),
+        assets_dir: Some(&PathBuf::from(assets)),
+    };
+    boot_log::line(&format!(
+        "assemble start: facts={facts} jar={jar} index={index} assets={assets} out={out}"
+    ));
+    // Assembly must never take the launcher down with a panic.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        horizon_prepare::facts::assemble(&sources, &PathBuf::from(out), &log, &progress_fn)
+    }));
+    match outcome {
+        Ok(Ok(_)) => {
+            boot_log::line("assemble ok");
+            status::OK
+        }
+        Ok(Err(error)) => {
+            boot_log::line(&format!("assemble failed: {error}"));
+            write_error(error_buffer, error_capacity, &error);
+            status::ENGINE_FAILED
+        }
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "assembly panicked".to_string());
+            boot_log::line(&format!("assemble panic: {message}"));
+            write_error(error_buffer, error_capacity, &message);
+            status::ENGINE_FAILED
+        }
+    }
+}
+
+/// Copy `message` into the caller's buffer, NUL-terminated and
+/// truncated on a char boundary. No-op without a buffer.
+fn write_error(buffer: *mut c_char, capacity: usize, message: &str) {
+    if buffer.is_null() || capacity == 0 {
+        return;
+    }
+    let bytes = message.as_bytes();
+    let mut take = bytes.len().min(capacity - 1);
+    while take > 0 && !message.is_char_boundary(take) {
+        take -= 1;
+    }
+    // SAFETY: caller contract on lec_assemble_resources.
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), buffer, take);
+        *buffer.add(take) = 0;
+    }
 }
 
 /// Picker result from the shell. `path` is the chosen resources folder, or
@@ -627,11 +1108,17 @@ pub unsafe extern "C" fn lec_app_fail(message: *const c_char) -> c_int {
         };
         bridge.state = app_state::ERROR;
         bridge.error_message = Some(message.clone());
+        // Record beside the boot log even when no presenter exists
+        // yet (pre-loop failure): the fallback launcher home shows it.
+        if let Some(home) = &bridge.home_dir {
+            let _ = std::fs::write(std::path::Path::new(home).join(LAST_ERROR_FILE), &message);
+        }
         match &bridge.callbacks {
             Some(cb) => (cb.present_error, cb.context),
             None => (None, std::ptr::null_mut()),
         }
     };
+    boot_log::line(&format!("terminal error: {message}"));
     if let Some(present) = present {
         if let Ok(c_message) = std::ffi::CString::new(message) {
             // SAFETY: callback contract; main thread.
@@ -772,6 +1259,7 @@ mod tests {
             end_background_task: None,
             clipboard_read: None,
             clipboard_write: None,
+            present_launcher: None,
         }
     }
 
@@ -782,6 +1270,8 @@ mod tests {
             game_dir: std::ptr::null(),
             home_dir: std::ptr::null(),
             title_only: 1,
+            player_name: std::ptr::null(),
+            player_slim: -1,
         }
     }
 
@@ -875,6 +1365,94 @@ mod tests {
             unsafe { lec_resources_check(present.as_ptr()) },
             status::RESOURCES_NOT_VERIFIED
         );
+    }
+
+    #[test]
+    fn player_name_shape() {
+        assert!(valid_player_name("Player"));
+        assert!(valid_player_name("a_1"));
+        assert!(!valid_player_name("ab"));
+        assert!(!valid_player_name("has space"));
+        assert!(!valid_player_name("toolongplayername1"));
+        assert!(!valid_player_name("名字名字"));
+    }
+
+    #[test]
+    fn prepared_check_names_what_is_missing() {
+        // Synthetic root only: fake manifest/tables, no game files.
+        let root = std::env::temp_dir().join(format!("lec-prepared-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let empty = prepared::check(&root);
+        assert!(!empty.is_complete());
+        assert!(empty.missing.iter().any(|m| m == "horizon-resources.json"));
+        assert!(empty.missing.iter().any(|m| m == "facts.json"));
+
+        std::fs::write(
+            root.join("horizon-resources.json"),
+            "{\"schema\": 7, \"minecraft\": \"9.9\"}",
+        )
+        .unwrap();
+        for table in prepared::REQUIRED_TABLES {
+            let path = root.join(table);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"{}").unwrap();
+        }
+        std::fs::create_dir_all(root.join("worldgen/biome_parameters")).unwrap();
+        std::fs::write(root.join("worldgen/biome_parameters/overworld.json"), b"{}").unwrap();
+        std::fs::create_dir_all(root.join("assets/minecraft/font")).unwrap();
+        std::fs::write(root.join("assets/minecraft/font/default.json"), b"{}").unwrap();
+        std::fs::create_dir_all(root.join("data/minecraft")).unwrap();
+        let full = prepared::check(&root);
+        assert!(full.is_complete(), "missing: {:?}", full.missing);
+        assert_eq!(full.minecraft_version.as_deref(), Some("9.9"));
+
+        std::fs::write(
+            root.join("horizon-resources.json"),
+            "{\"schema\": 6, \"minecraft\": \"9.9\"}",
+        )
+        .unwrap();
+        let stale = prepared::check(&root);
+        assert!(!stale.is_complete());
+        assert!(stale.missing.iter().any(|m| m.contains("schema=7")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn assemble_validates_inputs_honestly() {
+        let missing = CString::new("/definitely/not/a/lec/facts.zip").unwrap();
+        let mut buffer = [0 as c_char; 128];
+        let code = unsafe {
+            lec_assemble_resources(
+                missing.as_ptr(),
+                missing.as_ptr(),
+                missing.as_ptr(),
+                missing.as_ptr(),
+                missing.as_ptr(),
+                None,
+                std::ptr::null_mut(),
+                buffer.as_mut_ptr(),
+                buffer.len(),
+            )
+        };
+        assert_eq!(code, status::RESOURCES_MISSING);
+        let message = unsafe { CStr::from_ptr(buffer.as_ptr()) }.to_str().unwrap();
+        assert!(message.contains("facts pack not found"), "{message}");
+        // Null path is an argument error, never a crash.
+        let code = unsafe {
+            lec_assemble_resources(
+                std::ptr::null(),
+                missing.as_ptr(),
+                missing.as_ptr(),
+                missing.as_ptr(),
+                missing.as_ptr(),
+                None,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        assert_eq!(code, status::INVALID_ARGUMENT);
     }
 
     #[test]

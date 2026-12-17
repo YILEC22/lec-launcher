@@ -25,7 +25,7 @@ mkdir -p "$out/logs"
 # Unpatched baseline measured 10/15 on a real Mac (probe #3); the five
 # failures were clipboard/wayland, keyboard extensions, and wgpu Vulkan.
 # With LEC P1-P3 applied it measured 15/15 on a real Mac (probe #4).
-# The workflow now applies 0001-0011 (entry/title/window drafts on top);
+# The workflow now applies 0001-0013 (entry/title/window drafts on top);
 # this probe still checks the same 15 crates — horizon-game/mod-host
 # are covered by the engine-app build instead.
 probes=(

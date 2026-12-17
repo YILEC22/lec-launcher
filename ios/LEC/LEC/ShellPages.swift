@@ -52,8 +52,11 @@ final class AccountPageViewController: LauncherPageViewController {
             self, action: #selector(skinChanged), for: .valueChanged)
         offline.addArrangedSubview(skinControl)
         offline.addArrangedSubview(LECTheme.label(
-            "皮肤目前是占位样式，自定义皮肤导入还没接通；"
-                + "角色卡保存在本机，进世界时引擎会读它。",
+            "名字与体型已接通：重启后引擎以这个离线名字进世界，"
+                + "默认皮肤按经典/纤细体型选。自定义皮肤文件还没接通，"
+                + "皮肤仍是占位样式。改名会换引擎派生的离线 UUID，"
+                + "世界里的玩家数据随之换一份（本地 UUID 只是展示，"
+                + "引擎不读它）。",
             size: 13, color: LECTheme.secondary))
 
         let genuine = addCard(title: "正版账号（下载验证用）")
@@ -80,7 +83,7 @@ final class AccountPageViewController: LauncherPageViewController {
     private func refresh() {
         avatarLabel.text = String(profile.name.prefix(1)).uppercased()
         profileLabel.text = profile.summary
-            + "\n本地 UUID：\(profile.uuid)"
+            + "\n本地 UUID（展示用，引擎按名字派生）：\(profile.uuid)"
         slimSwitch.isOn = profile.slim
         skinControl.selectedSegmentIndex = profile.slim ? 1 : 0
         let clientID = ResourceDownloader.configuredClientID != nil
@@ -117,7 +120,8 @@ final class AccountPageViewController: LauncherPageViewController {
     @objc private func rename() {
         let alert = UIAlertController(
             title: "离线账号名字",
-            message: "3-16 位字母、数字或下划线。只在本机用，不占服务器名字。",
+            message: "3-16 位字母、数字或下划线。只在本机用，不占服务器名字。"
+                + "注意：改名会换离线 UUID，世界玩家数据会换一份。重启生效。",
             preferredStyle: .alert)
         alert.addTextField { $0.text = self.profile.name }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -143,7 +147,7 @@ final class AccountPageViewController: LauncherPageViewController {
 // MARK: - 版本与资源
 
 final class VersionPageViewController: LauncherPageViewController {
-    private enum PickerPurpose { case resources, tables }
+    private enum PickerPurpose { case resources, tables, ownJar, ownIndex }
     private var pickerPurpose: PickerPurpose = .resources
     private var downloading = false
     private let resourceLabel = LECTheme.label("", size: 15)
@@ -151,6 +155,9 @@ final class VersionPageViewController: LauncherPageViewController {
     private let downloadLabel = LECTheme.label(
         "", size: 13, color: LECTheme.secondary)
     private let downloadBar = UIProgressView(progressViewStyle: .bar)
+    private let assemblyLabel = LECTheme.label("", size: 15)
+    private let assemblyBar = UIProgressView(progressViewStyle: .bar)
+    private var assembling = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -161,10 +168,10 @@ final class VersionPageViewController: LauncherPageViewController {
         version.addArrangedSubview(LECTheme.label(
             "LEC 启动器 \(appVersion)\n"
                 + "引擎核心：Horizon 基线 654c3bc（固定版）\n"
-                + "当前阶段：真标题画面（进世界需数据表，见下）",
+                + LaunchPlan.current().summary
             size: 15))
 
-        let resources = addCard(title: "游戏资源（标题画面）")
+        let resources = addCard(title: "游戏资源")
         resources.addArrangedSubview(resourceLabel)
         let download = LECTheme.button(
             "正版登录并下载资源（国内源）", filled: true)
@@ -182,7 +189,9 @@ final class VersionPageViewController: LauncherPageViewController {
             self, action: #selector(pickResources), for: .touchUpInside)
         resources.addArrangedSubview(pick)
         resources.addArrangedSubview(LECTheme.label(
-            "下载或选文件夹后重启 App 生效（引擎一次进程只启动一次）。",
+            "下载保留 jar/索引/资产对象作组装输入；选整棵完整资源"
+                + "文件夹可直接完整启动。下载或选文件夹后重启 App 生效"
+                + "（引擎一次进程只启动一次）。",
             size: 13, color: LECTheme.secondary))
 
         let tables = addCard(title: "数据表（进世界准备）")
@@ -193,8 +202,35 @@ final class VersionPageViewController: LauncherPageViewController {
         tables.addArrangedSubview(importTables)
         tables.addArrangedSubview(LECTheme.label(
             "表包由你在自己电脑上准备（pack-facts 打出的 zip），"
-                + "导入时会校验 21 张必需表与 SHA-256，缺表整包拒绝。"
+                + "导入时会校验 21 张必需表与 SHA-256，缺表整包拒绝；"
+                + "表包与索引会保留作组装输入。"
                 + "App 与仓库都不内置游戏文件和表内容。",
+            size: 13, color: LECTheme.secondary))
+
+        let assembly = addCard(title: "组装完整资源（进世界）")
+        assembly.addArrangedSubview(assemblyLabel)
+        let importJar = LECTheme.button("导入自备 client jar")
+        importJar.addTarget(
+            self, action: #selector(pickOwnJar), for: .touchUpInside)
+        assembly.addArrangedSubview(importJar)
+        let importIndex = LECTheme.button("导入自备资产索引（json）")
+        importIndex.addTarget(
+            self, action: #selector(pickOwnIndex), for: .touchUpInside)
+        assembly.addArrangedSubview(importIndex)
+        let assemble = LECTheme.button("组装完整资源根", filled: true)
+        assemble.addTarget(
+            self, action: #selector(startAssembly), for: .touchUpInside)
+        assembly.addArrangedSubview(assemble)
+        assemblyBar.progressTintColor = LECTheme.gold
+        assemblyBar.trackTintColor = UIColor(white: 0.25, alpha: 1)
+        assemblyBar.isHidden = true
+        assembly.addArrangedSubview(assemblyBar)
+        assembly.addArrangedSubview(LECTheme.label(
+            "用已保留的表包 + jar/索引（正版下载保留，或上方导入"
+                + "自备文件）在设备端组装"
+                + "（上游 assemble，无 Java）。表包钉死的 jar 版本与"
+                + "已下载 jar 对不上时拒绝组装并明示。组装后重启 App"
+                + "即完整启动。声音资产未下载，组装时跳过（音频未开）。",
             size: 13, color: LECTheme.secondary))
     }
 
@@ -206,6 +242,47 @@ final class VersionPageViewController: LauncherPageViewController {
     private func refresh() {
         resourceLabel.text = ResourceStatus.summary()
         tablesLabel.text = DataTablePack.status().summary
+        if !assembling {
+            assemblyLabel.text = ResourceAssembly.status().summary
+        }
+    }
+
+    @objc private func startAssembly() {
+        guard !assembling else { return }
+        assembling = true
+        assemblyBar.isHidden = false
+        assemblyBar.setProgress(0, animated: false)
+        assemblyLabel.text = "组装中…（数百 MB，请勿关 App）"
+        Task { [weak self] in
+            do {
+                let summary = try await ResourceAssembly.assemble {
+                    fraction, message in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if fraction >= 0 {
+                            self.assemblyBar.setProgress(
+                                Float(fraction), animated: true)
+                        }
+                        if !message.isEmpty {
+                            self.assemblyLabel.text = "组装中：\(message)"
+                        }
+                    }
+                }
+                await MainActor.run {
+                    self?.assembling = false
+                    self?.assemblyBar.isHidden = true
+                    self?.assemblyLabel.text = summary
+                    self?.refresh()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.assembling = false
+                    self?.assemblyBar.isHidden = true
+                    self?.assemblyLabel.text =
+                        "组装未完成：\(error.localizedDescription)"
+                }
+            }
+        }
     }
 
     @objc private func pickResources() {
@@ -216,6 +293,16 @@ final class VersionPageViewController: LauncherPageViewController {
     @objc private func pickTables() {
         pickerPurpose = .tables
         presentPicker(types: [.folder, .zip])
+    }
+
+    @objc private func pickOwnJar() {
+        pickerPurpose = .ownJar
+        presentPicker(types: [UTType(filenameExtension: "jar") ?? .data])
+    }
+
+    @objc private func pickOwnIndex() {
+        pickerPurpose = .ownIndex
+        presentPicker(types: [.json])
     }
 
     private func presentPicker(types: [UTType]) {
@@ -280,7 +367,9 @@ final class VersionPageViewController: LauncherPageViewController {
                     })
                 await MainActor.run {
                     self?.downloading = false
-                    self?.downloadLabel.text = "下载组装完成，重启 App 后进入游戏。"
+                    self?.downloadLabel.text =
+                        "下载完成，jar/索引已保留。重启 App 后真标题；"
+                        + "导入表包后可在下方组装完整资源。"
                     self?.refresh()
                 }
             } catch {
@@ -312,6 +401,27 @@ extension VersionPageViewController: UIDocumentPickerDelegate {
                     data, forKey: ResourceStatus.bookmarkKey)
             }
             refresh()
+            showMessage(
+                    "已选择资源文件夹",
+                    LaunchPlan.current().summary + "。重启 App 生效。")
+        case .ownJar:
+            do {
+                let summary = try ResourceDownloader
+                    .importOwnClientJar(from: url)
+                refresh()
+                showMessage("导入完成", summary)
+            } catch {
+                showMessage("导入失败", error.localizedDescription)
+            }
+        case .ownIndex:
+            do {
+                let summary = try ResourceDownloader
+                    .importOwnAssetIndex(from: url)
+                refresh()
+                showMessage("导入完成", summary)
+            } catch {
+                showMessage("导入失败", error.localizedDescription)
+            }
         case .tables:
             do {
                 let result = try DataTablePack.importPack(from: url)
@@ -341,8 +451,8 @@ final class WorldsPageViewController: LauncherPageViewController {
             self, action: #selector(importWorld), for: .touchUpInside)
         card.addArrangedSubview(importButton)
         card.addArrangedSubview(LECTheme.label(
-            "存档管理已接通（导入/删除/大小）；点进世界游玩还没接通，"
-                + "等数据表与完整启动接好后开放。",
+            "存档管理已接通（导入/删除/大小）。完整启动后在标题"
+                + "菜单里选存档进世界；从这里点行直达游玩还没接通。",
             size: 13, color: LECTheme.secondary))
     }
 
@@ -483,8 +593,11 @@ final class SettingsPageViewController: LauncherPageViewController {
         styleSlider(memorySlider, min: 1024, max: 6144)
         memory.addArrangedSubview(memorySlider)
         memory.addArrangedSubview(LECTheme.label(
-            "以上设置会保存在本机；引擎还没读取它们，"
-                + "进世界版本接通后生效。现在调了不会假装有效。",
+            "画质/渲染距离/帧率/触控已接通：重启时写入引擎的 "
+                + "options.txt 与 horizon-touch.json（单向同步，"
+                + "引擎内改这几项下次启动会被这里覆盖）。"
+                + "内存上限引擎没有对应旋钮，只作渲染距离建议，"
+                + "不会假装有效。",
             size: 13, color: LECTheme.secondary))
 
         let log = addCard(title: "启动日志")
@@ -561,6 +674,7 @@ final class SettingsPageViewController: LauncherPageViewController {
         opacityLabel.text = String(
             format: "触控按钮不透明度：%.0f%%", settings.touchOpacity * 100)
         memoryLabel.text = "内存上限：\(settings.memoryLimitMB) MB"
+            + "（建议渲染距离 \(settings.recommendedRenderDistance) 区块）"
     }
 
     @objc private func changed() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the iOS app with the Horizon engine core really linked in.
 #
-# Shape: prepare pinned upstream + LEC patches 0001-0011
+# Shape: prepare pinned upstream + LEC patches 0001-0013
 # (ci/prepare-upstream.sh), cargo-build lec-bridge with the `engine`
 # feature for aarch64-apple-ios (release; audio/controllers/extras off,
 # system allocator — see crates/lec-bridge/Cargo.toml), then xcodebuild
@@ -16,7 +16,12 @@
 # title screen. Those need a device.
 #
 # Env: SYMROOT (xcodebuild output root), ENGINE_APP_OUT (optional dir
-# to copy LEC.app into, for CI artifact upload).
+# to copy LEC.app into, for CI artifact upload), ENGINE_IPA_OUT
+# (optional .ipa path; defaults to $ENGINE_APP_OUT/LEC.ipa when
+# ENGINE_APP_OUT is set, so CI artifacts carry a directly signable
+# IPA instead of only a bare .app folder). The finished bundle (and
+# IPA, when packaged) must pass ci/verify-artifact.sh --require-symbols
+# (icon, symbols, no game files, IPA structure) or this script fails.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,15 +35,26 @@ export CARGO_TERM_COLOR=never
 
 bash ci/prepare-upstream.sh
 
+# Rewind source mtimes when inputs are unchanged since the cached
+# artifacts were built, so cargo reuses them instead of recompiling
+# the engine on every CI run (ci/source-stamp.sh; CI only, guarded
+# by a content hash of all build inputs).
+bash ci/source-stamp.sh check
+
 # --print native-static-libs makes rustc report the system libraries
 # and frameworks the static library needs on the final link line
 # (Metal, UIKit, Security, iconv, ...). Capture that line instead of
 # hand-maintaining a framework list that rots as features change.
 build_log="$(mktemp)"
 trap 'rm -f "$build_log"' EXIT
-cargo rustc -p lec-bridge --features engine \
+# --locked: the committed lockfile is the build input; never let CI
+# resolve newer dependencies or touch the index mid-build.
+cargo rustc --locked -p lec-bridge --features engine \
   --target aarch64-apple-ios --release -- --print native-static-libs \
   2>&1 | tee "$build_log"
+# Cargo succeeded: these inputs now have complete artifacts in
+# target/, so the next run may rewind mtimes against this stamp.
+bash ci/source-stamp.sh record
 ls -lh "$LIB_DIR/liblec_bridge.a"
 
 native_libs="$(sed -n 's/^note: native-static-libs: //p' "$build_log" | tail -n 1)"
@@ -118,4 +134,17 @@ if [ -n "${ENGINE_APP_OUT:-}" ]; then
   cp -R "$APP" "$ENGINE_APP_OUT/"
   echo "copied app to $ENGINE_APP_OUT/LEC.app"
 fi
+
+# Direct IPA: the artifact people actually sign and install.
+IPA_OUT="${ENGINE_IPA_OUT:-}"
+if [ -z "$IPA_OUT" ] && [ -n "${ENGINE_APP_OUT:-}" ]; then
+  IPA_OUT="$ENGINE_APP_OUT/LEC.ipa"
+fi
+if [ -n "$IPA_OUT" ]; then
+  bash ci/package-ipa.sh "$APP" "$IPA_OUT"
+fi
+
+# Artifact gate: icon compiled in, engine symbols present, no game
+# files, IPA structure/exec bit/sha256 (ci/verify-artifact.sh).
+bash ci/verify-artifact.sh --require-symbols "$APP" ${IPA_OUT:+"$IPA_OUT"}
 echo "smoke ok: engine core linked into LEC.app (unsigned, not run)"

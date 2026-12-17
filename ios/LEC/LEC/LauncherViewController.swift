@@ -301,6 +301,9 @@ final class HomePageViewController: LauncherPageViewController {
     private let resourceLabel = LECTheme.label("", size: 15)
     private let tablesLabel = LECTheme.label("", size: 15)
     private let worldsLabel = LECTheme.label("", size: 15)
+    private let modeLabel = LECTheme.label("", size: 15)
+    private let errorLabel = LECTheme.label(
+        "", size: 14, color: UIColor(red: 0.95, green: 0.55, blue: 0.45, alpha: 1))
 
     init(onEnter: (() -> Void)?) {
         self.onEnter = onEnter
@@ -324,12 +327,14 @@ final class HomePageViewController: LauncherPageViewController {
         logo.heightAnchor.constraint(equalToConstant: 120).isActive = true
         hero.addArrangedSubview(logo)
         let subtitle = LECTheme.label(
-            "真标题画面 · 正版验证后国内源下载 · 离线账号免登录游玩",
+            "完整启动进世界 · 正版验证后国内源下载 · 离线账号免登录游玩",
             size: 14, color: LECTheme.secondary)
         subtitle.textAlignment = .center
         hero.addArrangedSubview(subtitle)
 
         let status = addCard(title: "状态")
+        status.addArrangedSubview(errorLabel)
+        status.addArrangedSubview(modeLabel)
         status.addArrangedSubview(profileLabel)
         status.addArrangedSubview(resourceLabel)
         status.addArrangedSubview(tablesLabel)
@@ -355,6 +360,14 @@ final class HomePageViewController: LauncherPageViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if let error = BootLog.lastError() {
+            errorLabel.text = "上次启动失败：\(error)\n请关闭 App 后重新打开；"
+                + "详情见设置页启动日志。"
+            errorLabel.isHidden = false
+        } else {
+            errorLabel.isHidden = true
+        }
+        modeLabel.text = LaunchPlan.current().summary
         profileLabel.text = OfflineProfile.loadOrCreate().summary
         resourceLabel.text = ResourceStatus.summary()
         tablesLabel.text = DataTablePack.status().summary
@@ -392,19 +405,27 @@ enum ResourceStatus {
     }
 
     static func summary() -> String {
+        // Same判定 as launch (LaunchPlan): complete root means
+        // full start next launch, title subset means title-only
+        // with the full-start gaps named on the home mode line.
+        let plan = LaunchPlan.current()
+        if !plan.titleOnly {
+            return "资源：完整根齐全（\(plan.source)），重启即完整启动"
+        }
         if let url = rememberedFolder() {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
             let check = ResourceRoot.check(ResourceRoot.detect(under: url))
             if check.missing.isEmpty {
-                return "资源「\(url.lastPathComponent)」：字体/语言/全景/界面齐全"
+                return "资源「\(url.lastPathComponent)」：标题子集齐全"
+                    + "（非完整根，重启进真标题）"
             }
             return "资源「\(url.lastPathComponent)」缺："
                 + check.missing.joined(separator: "、")
         }
         let downloaded = ResourceDownloader.downloadedRoot()
         if ResourceRoot.check(downloaded).missing.isEmpty {
-            return "资源：已在线下载齐全（重启 App 后进入即真标题）"
+            return "资源：已在线下载标题子集（重启进真标题；组装后完整启动）"
         }
         return "资源：尚未下载，也未选择自备资源文件夹"
     }

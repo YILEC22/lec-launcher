@@ -89,17 +89,31 @@ URL 一律改写到镜像；逐文件 SHA-1 校验、Range 断点续传、
 
 - **离线账号**：本地角色卡（名字 3-16 位校验、本地 UUID、经典/纤细
   体型、占位皮肤），存 `Documents/home/offline-profile.json`，
-  免登录游玩。自定义皮肤导入与引擎读取角色卡尚未接通，页面明示。
+  免登录游玩。名字与体型已接通引擎（改名换离线 UUID，页面明示）；自定义皮肤文件/cape 尚未接通。
   正版账号状态（微软应用 ID 是否配置、本机是否存有登录令牌）也在
   账号页，可清令牌退出；下载仍必须正版验证所有权，边界不变。
 - **数据表导入**：版本页导入用户自备表包（pack-facts 的 zip 或同
   布局文件夹），白名单路径才落 `Documents/game/data-tables/`，
   校验 21 张必需表 + `worldgen/block_flags.json`、JSON 可解析、
   索引含 SHA-256 时逐张核对，缺表整包拒绝且不破坏旧导入。
-  世界生成目录表一并导入并计数。进世界完整启动尚未接通。
+  世界生成目录表一并导入并计数，表包与索引保留作组装输入。
 - **世界**：扫描沙盒 `game/worlds`、`home/worlds` 中含 `level.dat`
   的存档，显示大小/日期，可导入世界文件夹与删除；点进世界游玩
   尚未接通，页面明示。
 - **设置**：画质、渲染距离、帧率上限、触控灵敏度/不透明度/显隐、
-  内存上限，存 `Documents/home/lec-settings.json`；引擎尚未读取，
-  页面明示不假装有效。日志页内可看/复制/导出 `lec-boot.log`。
+  内存上限，存 `Documents/home/lec-settings.json`；画质/渲染距离/帧率/触控已翻译给引擎，内存上限无引擎旋钮、只做建议，页面明示。日志页内可看/复制/导出 `lec-boot.log`。
+
+## 完整初版（2026-12-17 整合）
+
+- **完整启动**：自备完整资源根（manifest schema=7 + 22 张计算表 +
+  字体 + `data/`）或设备端组装出的 `prepared-resources/` 齐全时
+  完整启动进世界路径，缺项回退 title-only 并在 boot log 列缺什么，
+  不黑屏（失败落主页红字 + `lec-last-error.txt`）。详见
+  `docs/ENGINE_FULL_START.md`。
+- **组装输入两条路**：正版验证下载保留的 jar/索引/对象，或版本页
+  导入自备 client jar + 自备资产索引（无账号路径，只用用户自己
+  准备的文件）；表包钉死的 jar SHA-256 对不上拒绝组装。
+- **触控层**：摇杆/视角/按钮 overlay 经 bridge 语义注入引擎
+  （补丁 0012），见 `docs/TOUCH.md`；暂停/聊天/快捷栏钮未做。
+- **CI**：engine-app 直产未签名 IPA + 缓存分拆 + 产物门，见
+  `docs/CI_IPA_AND_CACHE.md`（workflow 需网站上传）。

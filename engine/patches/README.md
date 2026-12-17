@@ -113,3 +113,24 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   传入（启动页选文件夹、重启 App 生效，引擎一次进程只启动一次）；
   启动页按字体/语言/全景/界面四类校验并明示缺项。资源形态与
   在线下载评估见 docs/RESOURCES.md。
+- **0012 注册输入源的 tick 移动**：上游 `InputSource` 已让注册源
+  回答 holds/look/frame（手柄同路），但游戏 tick 的移动
+  `input_move_for_tick` 只问内部手柄适配器，注册源能转视角、能
+  按按钮、走不了路。本补丁在有注册源时让 tick 改问源的
+  `move_vector`，形状与手柄一致（八方向键、外部服务器走
+  heading、muted 时静止）。LEC 触控层经此注入摇杆，设计见
+  docs/TOUCH.md。
+- **0013 离线体型 + 完整启动失败面**：`ClientLaunch.player_slim`
+  （离线角色卡经典/纤细）线程到 `Options.player_slim`，本地玩家
+  默认皮肤按体型选同角色 slim/wide 变体
+  （`tab_list::default_skin_model`；世界内皮肤与本地预览两处，
+  他人不动，账号/下载皮肤仍优先；自定义皮肤文件未接通）。
+  同时完整启动失败不黑屏：loader 失败/成功写 boot log，
+  loading renderer 创建失败经 `horizon_threads::lec_present_error`
+  报到外壳错误面（bridge ERROR 状态 + present_error +
+  `lec-last-error.txt`），`lec_boot_log` 提为 `pub(crate)`。
+  模式判定（完整根 → 完整启动、缺项 → title-only 并在 boot log
+  列缺什么）与设备端组装在 bridge/外壳侧，见
+  docs/ENGINE_FULL_START.md。编号说明：0012 留给触控线，本补丁
+  用 0013；已验证 0001–0012 后顺序应用干净（0012 只动
+  play_input.rs，与本补丁无同文件冲突）。

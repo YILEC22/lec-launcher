@@ -1,0 +1,36 @@
+diff --git a/crates/horizon-client/src/game/interface/play_input.rs b/crates/horizon-client/src/game/interface/play_input.rs
+--- a/crates/horizon-client/src/game/interface/play_input.rs
++++ b/crates/horizon-client/src/game/interface/play_input.rs
+@@ -730,8 +730,31 @@ impl Game<'_> {
+ 
+     /// The gameplay tick's stick, its one-tick square-movement opt-out and the keys a stock stick
+     /// holds (`Keys::stick`).
++    ///
++    /// LEC touch: a registered input source already answers holds/look/frame
++    /// in the pad's place, but the tick only ever asked the pad adapter, so a
++    /// source could turn the view and hold buttons yet never move the player.
++    /// With a source registered, the tick takes its move vector, shaped like
++    /// the pad's: the keys its heading holds, and on an external server the
++    /// heading of those keys (the stick moves as the keys it holds there).
+     pub(super) fn input_move_for_tick(&self, external_server: bool) -> TickMove {
+-        self.pad_move_for_tick(external_server)
++        if self.input_source.is_none() {
++            return self.pad_move_for_tick(external_server);
++        }
++        if self.input_source_muted() {
++            return (None, false, None);
++        }
++        let stick = self.input_move();
++        let keys = stick.map_or([false; 4], horizon_client::gamepad::eight_direction_keys);
++        let held = stick.map(|_| keys);
++        if external_server {
++            return (
++                horizon_client::gamepad::heading(keys),
++                false,
++                held.filter(|k| *k != [false; 4]),
++            );
++        }
++        (stick, false, held)
+     }
+ 
+     /// The gameplay tick doesn't take the stick (`pad_stick_rest`).

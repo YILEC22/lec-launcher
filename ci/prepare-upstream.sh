@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepare engine/upstream: the pinned Horizon baseline + LEC patches
-# 0001-0011. The checkout is gitignored and never committed; this script
+# 0001-0013. The checkout is gitignored and never committed; this script
 # is how CI (and a fresh local clone) materializes it.
 #
 # Why every cargo job runs this, even shell-only ones: lec-bridge's
@@ -45,4 +45,4 @@ for patch in "$ROOT"/engine/patches/0*.patch; do
   fi
 done
 git -C "$DEST" status --short | head -n 50
-echo "upstream prepared: $commit + patches 0001-0011"
+echo "upstream prepared: $commit + patches 0001-0013"

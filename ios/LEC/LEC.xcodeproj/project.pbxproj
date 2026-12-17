@@ -16,6 +16,7 @@
 		D7E8F90162718293A4B5C6D7 /* ResourceDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8F9017262718293A4B5C6D7 /* ResourceDownloader.swift */; };
 		F9A0B1C2738192A3B4C5D6E7 /* PlayerAndTables.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09A0B1C2838192A3B4C5D6E7 /* PlayerAndTables.swift */; };
 		1A2B3C4D738192A3B4C5D6E7 /* ShellPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B3C4D5E838192A3B4C5D6E7 /* ShellPages.swift */; };
+		3B4C5D6E8492A3B4C5D6E7F8 /* TouchControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5D6E7F8492A3B4C5D6E7F9 /* TouchControls.swift */; };
 		C5D6E7F85060718293A4B5C6 /* Logo.png in Resources */ = {isa = PBXBuildFile; fileRef = D6E7F8095160718293A4B5C6 /* Logo.png */; };
 /* End PBXBuildFile section */
 
@@ -32,6 +33,7 @@
 		E8F9017262718293A4B5C6D7 /* ResourceDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceDownloader.swift; sourceTree = "<group>"; };
 		09A0B1C2838192A3B4C5D6E7 /* PlayerAndTables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerAndTables.swift; sourceTree = "<group>"; };
 		2B3C4D5E838192A3B4C5D6E7 /* ShellPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellPages.swift; sourceTree = "<group>"; };
+		4C5D6E7F8492A3B4C5D6E7F9 /* TouchControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchControls.swift; sourceTree = "<group>"; };
 		D6E7F8095160718293A4B5C6 /* Logo.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Logo.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -68,6 +70,7 @@
 				E8F9017262718293A4B5C6D7 /* ResourceDownloader.swift */,
 				09A0B1C2838192A3B4C5D6E7 /* PlayerAndTables.swift */,
 				2B3C4D5E838192A3B4C5D6E7 /* ShellPages.swift */,
+				4C5D6E7F8492A3B4C5D6E7F9 /* TouchControls.swift */,
 				D6E7F8095160718293A4B5C6 /* Logo.png */,
 			);
 			path = LEC;
@@ -159,6 +162,7 @@
 				D7E8F90162718293A4B5C6D7 /* ResourceDownloader.swift in Sources */,
 				F9A0B1C2738192A3B4C5D6E7 /* PlayerAndTables.swift in Sources */,
 				1A2B3C4D738192A3B4C5D6E7 /* ShellPages.swift in Sources */,
+				3B4C5D6E8492A3B4C5D6E7F8 /* TouchControls.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

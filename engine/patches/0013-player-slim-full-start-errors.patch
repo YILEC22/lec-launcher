@@ -1,0 +1,267 @@
+diff --git a/crates/horizon-client-render/src/tab_list.rs b/crates/horizon-client-render/src/tab_list.rs
+index bd8d7d9..b82ad71 100644
+--- a/crates/horizon-client-render/src/tab_list.rs
++++ b/crates/horizon-client-render/src/tab_list.rs
+@@ -84,6 +84,47 @@ pub fn default_skin(uuid: u128) -> &'static str {
+     SKINS[hash.rem_euclid(SKINS.len() as i32) as usize]
+ }
+ 
++/// LEC patch 0013: the UUID-default skin with the offline card's
++/// body type forced. The 18 defaults are 9 characters in slim and
++/// wide variants, so forcing the model keeps the character the UUID
++/// picked and swaps only the model folder. `None` is `default_skin`.
++pub fn default_skin_model(uuid: u128, slim: Option<bool>) -> &'static str {
++    let skin = default_skin(uuid);
++    match slim {
++        None => skin,
++        Some(true) if skin.contains("/wide/") => {
++            // Same character, slim variant (second half -> first).
++            let name = skin.rsplit('/').next().unwrap_or("steve");
++            match name {
++                "alex" => "entity/player/slim/alex",
++                "ari" => "entity/player/slim/ari",
++                "efe" => "entity/player/slim/efe",
++                "kai" => "entity/player/slim/kai",
++                "makena" => "entity/player/slim/makena",
++                "noor" => "entity/player/slim/noor",
++                "sunny" => "entity/player/slim/sunny",
++                "zuri" => "entity/player/slim/zuri",
++                _ => "entity/player/slim/steve",
++            }
++        }
++        Some(false) if skin.contains("/slim/") => {
++            let name = skin.rsplit('/').next().unwrap_or("steve");
++            match name {
++                "alex" => "entity/player/wide/alex",
++                "ari" => "entity/player/wide/ari",
++                "efe" => "entity/player/wide/efe",
++                "kai" => "entity/player/wide/kai",
++                "makena" => "entity/player/wide/makena",
++                "noor" => "entity/player/wide/noor",
++                "sunny" => "entity/player/wide/sunny",
++                "zuri" => "entity/player/wide/zuri",
++                _ => "entity/player/wide/steve",
++            }
++        }
++        Some(_) => skin,
++    }
++}
++
+ /// `blitSprite(sprite, x, y, w, h)`.
+ fn sprite(name: &'static str, x: i32, y: i32, w: i32, h: i32) -> GuiDraw {
+     GuiDraw::Sprite {
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index 5be5866..c91e898 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -62,6 +62,11 @@ pub struct ClientLaunch {
+     pub home: std::path::PathBuf,
+     /// Offline player name; `None` keeps the generated/kept name.
+     pub player_name: Option<String>,
++    /// LEC offline card body type: `Some(true)` slim, `Some(false)`
++    /// classic/wide, `None` keeps the UUID-default body. Only the
++    /// default-skin model choice consumes it (no custom skin file);
++    /// a downloaded/account skin still wins where one exists.
++    pub player_slim: Option<bool>,
+     /// Stop at the interactive title screen (no world resources, no mods).
+     pub title_only: bool,
+ }
+@@ -105,12 +110,13 @@ pub fn prepare_client(launch: ClientLaunch) -> crate::Result<Startup> {
+     };
+     // Title-only options are constructed directly; a full library start
+     // still goes through the ordinary validation of the same arguments.
+-    let options = if launch.title_only {
++    let mut options = if launch.title_only {
+         game::Options::title_only(launch.resources, launch.game_dir, launch.player_name)
+     } else {
+         game::Options::validate(arguments.clone())?
+             .ok_or("library start produced no options")?
+     };
++    options.set_player_slim(launch.player_slim);
+     Ok(Startup {
+         launch: arguments,
+         options,
+diff --git a/crates/horizon-client/src/game/interface/gui_entity.rs b/crates/horizon-client/src/game/interface/gui_entity.rs
+index eacb2af..4fa4d8d 100644
+--- a/crates/horizon-client/src/game/interface/gui_entity.rs
++++ b/crates/horizon-client/src/game/interface/gui_entity.rs
+@@ -271,7 +271,8 @@ impl Game<'_> {
+             return Err(GuiPlayerProfileError::Pending);
+         }
+         let uuid = horizon_protocol::crypto::offline_uuid(&self.options.player_name());
+-        self.default_profile_sprite(uuid)
++        // LEC patch 0013: offline card body type for the local preview.
++        self.default_profile_sprite(uuid, self.options.player_slim)
+     }
+ 
+     fn resolved_profile_sprite(
+@@ -279,7 +280,7 @@ impl Game<'_> {
+         profile: skins::ResolvedProfile,
+     ) -> Result<(String, Rect, bool), GuiPlayerProfileError> {
+         let Some((value, signature)) = profile.textures(skins::profile_property_keys()) else {
+-            return self.default_profile_sprite(profile.id);
++            return self.default_profile_sprite(profile.id, None);
+         };
+         let textures = preview_profile_textures(&value, signature)?;
+         self.profile_texture_sprite(profile.id, &textures)
+@@ -288,8 +289,9 @@ impl Game<'_> {
+     fn default_profile_sprite(
+         &self,
+         id: u128,
++        slim: Option<bool>,
+     ) -> Result<(String, Rect, bool), GuiPlayerProfileError> {
+-        let name = horizon_client::tab_list::default_skin(id);
++        let name = horizon_client::tab_list::default_skin_model(id, slim);
+         let rect = self
+             .gui
+             .atlas
+@@ -306,7 +308,7 @@ impl Game<'_> {
+         textures: &skins::Textures,
+     ) -> Result<(String, Rect, bool), GuiPlayerProfileError> {
+         let Some(url) = &textures.skin else {
+-            return self.default_profile_sprite(id);
++            return self.default_profile_sprite(id, None);
+         };
+         let hash = skins::texture_hash(url)
+             .filter(|hash| !hash.is_empty())
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+index 58f6e07..eb5cbdb 100644
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -540,6 +540,18 @@ impl Loading {
+                 match self.receiver.try_recv() {
+                     Ok(LoaderMsg::Ui(gui, root)) => self.set_ui(gui, root),
+                     Ok(LoaderMsg::Done(result)) => {
++                        // LEC patch 0013: a full-start load failure
++                        // must leave its reason in the boot log, not
++                        // only on a title screen the launcher covers.
++                        if let Err(error) = &result {
++                            crate::game::loading_screen::lec_boot_log(&format!(
++                                "resource loader failed: {error}"
++                            ));
++                        } else {
++                            crate::game::loading_screen::lec_boot_log(
++                                "resource loader done: full resources loaded",
++                            );
++                        }
+                         self.loaded = Some(result);
+                         self.delivered = true;
+                         break;
+diff --git a/crates/horizon-client/src/game/network/remote/skins.rs b/crates/horizon-client/src/game/network/remote/skins.rs
+index 3d6cc70..dc8bd45 100644
+--- a/crates/horizon-client/src/game/network/remote/skins.rs
++++ b/crates/horizon-client/src/game/network/remote/skins.rs
+@@ -354,10 +354,16 @@ impl Game<'_> {
+         }
+         // PlayerInfo.getSkin: the downloaded skin and its model, else the
+         // profile's default skin (DefaultPlayerSkin.get), slim or wide.
++        // LEC patch 0013: the local player's default body follows the
++        // offline card; other players keep their UUID default.
++        let player_slim = self.options.player_slim;
+         let skin_of = |skins: &HashMap<u128, String>, uuid: u128| match skins.get(&uuid) {
+             Some(skin) => (skin.clone(), slim.contains(&uuid)),
+             None => {
+-                let skin = horizon_client::tab_list::default_skin(uuid);
++                let skin = horizon_client::tab_list::default_skin_model(
++                    uuid,
++                    (uuid == local).then_some(player_slim).flatten(),
++                );
+                 (skin.to_owned(), skin.contains("/slim/"))
+             }
+         };
+diff --git a/crates/horizon-client/src/game/runtime/launch_options.rs b/crates/horizon-client/src/game/runtime/launch_options.rs
+index 481d2e8..28ed802 100644
+--- a/crates/horizon-client/src/game/runtime/launch_options.rs
++++ b/crates/horizon-client/src/game/runtime/launch_options.rs
+@@ -99,6 +99,10 @@ pub(crate) struct Options {
+     /// registration or handoff to `Game` ever happens. Set only by the
+     /// library entry (`entry::prepare_client`), never by the command line.
+     pub(super) title_only: bool,
++    /// LEC offline card body type (patch 0013): slim/classic choice
++    /// for the local player's default skin. Set only by the library
++    /// entry (`entry::prepare_client`), never by the command line.
++    pub(super) player_slim: Option<bool>,
+ }
+ 
+ impl Options {
+@@ -162,8 +166,13 @@ impl Options {
+             session_file: None,
+             session_stdin: false,
+             title_only: true,
++            player_slim: None,
+         }
+     }
++    /// LEC patch 0013: the library entry's offline-card body type.
++    pub(crate) fn set_player_slim(&mut self, slim: Option<bool>) {
++        self.player_slim = slim;
++    }
+     /// The name to join servers with: the one given, else the offline name kept
+     /// next to options.txt (created on first use).
+     pub(super) fn player_name(&self) -> String {
+@@ -320,6 +329,7 @@ impl Options {
+             session_file: std::env::var("HORIZON_SESSION_FILE").ok(),
+             session_stdin: false,
+             title_only: false,
++            player_slim: None,
+         };
+         for argument in rest {
+             match argument {
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index 8e3257e..2608e2c 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -26,7 +26,7 @@ pub(super) fn leave_fullscreen_after(
+ /// in `LEC_BOOT_LOG` (Documents/home/lec-boot.log on device), so a
+ /// black screen still leaves a stage trail. No-op when unset
+ /// (desktop). Best-effort: never fails the frame.
+-pub(super) fn lec_boot_log(message: &str) {
++pub(crate) fn lec_boot_log(message: &str) {
+     use std::io::Write;
+     let Ok(path) = std::env::var("LEC_BOOT_LOG") else {
+         return;
+@@ -256,6 +256,12 @@ impl Loading {
+             }
+             Err(e) => {
+                 lec_boot_log(&format!("loading renderer failed: {e}"));
++                // LEC patch 0013: no renderer means no frame will
++                // ever reach the screen; surface the failure on the
++                // shell error page instead of a black window.
++                horizon_threads::lec_present_error(&format!(
++                    "graphics renderer failed to start: {e}"
++                ));
+                 #[cfg(target_os = "windows")]
+                 if let Some(stop) = &boot_paint_stop {
+                     stop.store(true, std::sync::atomic::Ordering::Relaxed);
+diff --git a/crates/horizon-threads/src/lib.rs b/crates/horizon-threads/src/lib.rs
+index 52e38b2..4ea0c5a 100644
+--- a/crates/horizon-threads/src/lib.rs
++++ b/crates/horizon-threads/src/lib.rs
+@@ -70,6 +70,28 @@ pub fn lec_present_launcher() -> i32 {
+     }
+ }
+ 
++/// LEC product shell (iOS): report a terminal in-loop failure (e.g.
++/// renderer creation) to the shell's error surface instead of
++/// leaving a black window behind the launcher. The symbol lives in
++/// lec-bridge (`lec_app_fail`: ERROR state + present_error callback
++/// + lec-last-error.txt for the launcher home). No-op off iOS.
++pub fn lec_present_error(message: &str) {
++    #[cfg(target_os = "ios")]
++    {
++        unsafe extern "C" {
++            fn lec_app_fail(message: *const std::ffi::c_char) -> std::ffi::c_int;
++        }
++        if let Ok(c_message) = std::ffi::CString::new(message) {
++            // SAFETY: bridge contract; call on the main thread only.
++            unsafe { lec_app_fail(c_message.as_ptr()) };
++        }
++    }
++    #[cfg(not(target_os = "ios"))]
++    {
++        let _ = message;
++    }
++}
++
+ pub fn worker_count() -> usize {
+     static COUNT: OnceLock<usize> = OnceLock::new();
+     *COUNT.get_or_init(|| {

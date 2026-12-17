@@ -12,12 +12,18 @@ crate-type = ["staticlib", "rlib"]
 
 # The engine is opt-in so the shell-only smoke build (ci/build-ios-shell.sh)
 # and host tests stay engine-free. With `engine`, lec_app_main calls the
-# patched horizon-game `run_client` (title-only first) and never returns
-# ENGINE_NOT_EMBEDDED.
+# patched horizon-game `run_client` (full start when the resources root
+# is complete, title-only otherwise) and never returns
+# ENGINE_NOT_EMBEDDED. The same feature enables on-device assembly
+# (`lec_assemble_resources`) through upstream horizon-prepare's
+# `facts::assemble` subset: user table pack + the player's own verified
+# client jar / asset index / asset objects -> prepared resources root.
+# horizon-prepare is LGPL-3.0-or-later like the engine core; no game
+# files or table contents are bundled either way.
 #
 # The upstream checkout is not in this repository: CI fetches the pinned
 # baseline into engine/upstream (gitignored) and applies
-# engine/patches/0001-0011 before building (ci/prepare-upstream.sh).
+# engine/patches/0001-0013 before building (ci/prepare-upstream.sh).
 # Cargo still needs those manifests to exist to resolve this workspace
 # even with the feature off, so every cargo job prepares upstream first.
 #
@@ -29,8 +35,12 @@ crate-type = ["staticlib", "rlib"]
 # code still compiles and links; only the global-allocator override is
 # off. Revisit once the title screen runs on a device.
 [features]
-engine = ["dep:horizon-game", "dep:horizon-client"]
+engine = ["dep:horizon-game", "dep:horizon-client", "dep:horizon-prepare"]
 
 [dependencies]
 horizon-game = { path = "../../engine/upstream/crates/horizon-game", default-features = false, features = ["system-allocator"], optional = true }
 horizon-client = { path = "../../engine/upstream/crates/horizon-client", default-features = false, features = ["system-allocator"], optional = true }
+# Assemble subset only (facts::assemble); the crate's Java/exporter
+# paths are never called on iOS. Its deps (zip/sha1/sha2/regex/
+# crc32fast) are already in the workspace lockfile via the engine.
+horizon-prepare = { path = "../../engine/upstream/crates/horizon-prepare", optional = true }

@@ -17,6 +17,15 @@ import Security
 ///    (unzipping `assets/` out of the client jar, laying asset
 ///    objects into place) is done here into the sandbox resources
 ///    root. No game files are bundled with the app or the repo.
+/// 3. Assembly inputs are retained under
+///    `Documents/game/download-inputs/` (client jar, asset index,
+///    downloaded asset objects in store layout, `download-info.json`
+///    with the jar SHA-256) so on-device assembly can later combine
+///    them with the user's table pack into a complete root. The
+///    download itself still covers only the title subset plus
+///    panorama/built-in-pack objects; sound objects are not
+///    downloaded (audio is off in this build) and assembly logs
+///    them as skipped optionals, honestly.
 ///
 /// The Microsoft client id must be LEC's own Azure app registration
 /// (Info.plist `LECMicrosoftClientID`, or entered once in the UI and
@@ -78,6 +87,131 @@ enum ResourceDownloader {
             "game/title-resources", isDirectory: true)
     }
 
+    /// Retained assembly inputs (jar / index / object store).
+    static func downloadInputsRoot() -> URL {
+        let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+        return documents.appendingPathComponent(
+            "game/download-inputs", isDirectory: true)
+    }
+
+    struct RetainedInputs {
+        var jar: URL?
+        var index: URL?
+        var version: String?
+        var jarSHA256: String?
+    }
+
+    /// What a previous verified download retained, for assembly
+    /// readiness/version wording. Falls back to the pre-retention
+    /// `download-staging/` layout so an earlier download still
+    /// counts (its object store is empty; optional imports skip).
+    static func retainedInputs() -> RetainedInputs {
+        let fm = FileManager.default
+        let inputs = downloadInputsRoot()
+        var result = RetainedInputs()
+        if let data = try? Data(contentsOf: inputs.appendingPathComponent(
+            "download-info.json")),
+           let object = try? JSONSerialization.jsonObject(with: data)
+            as? [String: Any] {
+            result.version = object["version"] as? String
+            result.jarSHA256 = object["clientSHA256"] as? String
+            if let name = object["clientJar"] as? String {
+                let jar = inputs.appendingPathComponent(name)
+                if fm.fileExists(atPath: jar.path) { result.jar = jar }
+            }
+        }
+        let legacy = inputs.deletingLastPathComponent()
+            .appendingPathComponent("download-staging", isDirectory: true)
+        for dir in [inputs, legacy] {
+            if result.jar == nil,
+               let children = try? fm.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: nil),
+               let jar = children
+                .filter({ $0.lastPathComponent.hasPrefix("client-")
+                    && $0.pathExtension == "jar" })
+                .sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+                .last {
+                result.jar = jar
+                if result.version == nil {
+                    result.version = jar.deletingPathExtension()
+                        .lastPathComponent
+                        .replacingOccurrences(of: "client-", with: "")
+                }
+            }
+            if result.index == nil {
+                let index = dir.appendingPathComponent("asset-index.json")
+                if fm.fileExists(atPath: index.path) { result.index = index }
+            }
+        }
+        if result.jarSHA256 == nil, let jar = result.jar {
+            result.jarSHA256 = sha256Hex(ofFile: jar)
+        }
+        return result
+    }
+
+    // MARK: - Own-file import (no download involved)
+
+    /// Import the user's own client jar (prepared on their computer)
+    /// as an assembly input. This is the no-account path: nothing is
+    /// downloaded, the file the user picked is copied into the
+    /// sandbox and its SHA-256 recorded for the table-pack version
+    /// pin check (assembly still refuses a mismatched jar).
+    static func importOwnClientJar(from source: URL) throws -> String {
+        let fm = FileManager.default
+        let head = try Data(contentsOf: source, options: .mappedIfSafe)
+            .prefix(2)
+        guard head == Data([0x50, 0x4B]) else { // "PK" zip magic
+            throw DownloadError.message("所选文件不是 jar/zip（文件头不对）")
+        }
+        let inputs = downloadInputsRoot()
+        try fm.createDirectory(at: inputs, withIntermediateDirectories: true)
+        let destination = inputs.appendingPathComponent("client-own.jar")
+        try? fm.removeItem(at: destination)
+        try fm.copyItem(at: source, to: destination)
+        let sha = sha256Hex(ofFile: destination) ?? ""
+        writeOwnInfo(jarSHA256: sha)
+        return "已导入自备 client jar（SHA-256 \(sha.prefix(12))…），"
+            + "再导入资产索引与表包即可组装"
+    }
+
+    /// Import the user's own asset index JSON (the `objects` index
+    /// matching their jar) as an assembly input.
+    static func importOwnAssetIndex(from source: URL) throws -> String {
+        let fm = FileManager.default
+        let data = try Data(contentsOf: source)
+        guard let object = try? JSONSerialization.jsonObject(with: data)
+                as? [String: Any],
+              object["objects"] is [String: Any] else {
+            throw DownloadError.message(
+                "所选文件不是资产索引（缺 objects 字典）")
+        }
+        let inputs = downloadInputsRoot()
+        try fm.createDirectory(at: inputs, withIntermediateDirectories: true)
+        let destination = inputs.appendingPathComponent("asset-index.json")
+        try data.write(to: destination, options: .atomic)
+        return "已导入自备资产索引，表包齐全后即可组装"
+    }
+
+    private static func writeOwnInfo(jarSHA256: String) {
+        let inputs = downloadInputsRoot()
+        let infoURL = inputs.appendingPathComponent("download-info.json")
+        var info: [String: Any] = [:]
+        if let data = try? Data(contentsOf: infoURL),
+           let existing = try? JSONSerialization.jsonObject(with: data)
+               as? [String: Any] {
+            info = existing
+        }
+        info["version"] = "自备"
+        info["clientJar"] = "client-own.jar"
+        info["clientSHA256"] = jarSHA256
+        info["importedAt"] = ISO8601DateFormatter().string(from: Date())
+        if let data = try? JSONSerialization.data(
+            withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: infoURL, options: .atomic)
+        }
+    }
+
     // MARK: - Top level
 
     /// `onDeviceCode` shows the sign-in code to the user;
@@ -97,9 +231,10 @@ enum ResourceDownloader {
         try await verifyOwnership(minecraftToken: minecraftToken)
 
         // Ownership proven: domestic-mirror download may start.
+        // Jar/index/objects land in download-inputs and stay there
+        // as assembly inputs (not throwaway staging).
         let root = downloadedRoot()
-        let staging = root.deletingLastPathComponent()
-            .appendingPathComponent("download-staging", isDirectory: true)
+        let staging = downloadInputsRoot()
         try FileManager.default.createDirectory(
             at: staging, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
@@ -145,12 +280,16 @@ enum ResourceDownloader {
         guard let objects = index?["objects"] as? [String: [String: Any]]
         else { throw DownloadError.message("资产索引解析失败") }
 
-        // Title subset only: language + font objects (the rest of the
-        // title art already came out of the jar). Full assets/sounds
-        // belong to the enter-world stage.
+        // Title subset + assembly optionals: language, font,
+        // panorama and built-in-pack objects. Each object is laid
+        // into the title root and retained in the object store
+        // (`assets/objects/<2>/<hash>`) assembly reads. Sound
+        // objects stay undownloaded (audio off; assembly skips).
         let wanted = objects.filter { name, _ in
             name.hasPrefix("minecraft/lang/")
                 || name.hasPrefix("minecraft/font/")
+                || name.hasPrefix("minecraft/textures/gui/title/background/")
+                || name.hasPrefix("minecraft/resourcepacks/")
         }.sorted { $0.key < $1.key }
         for (offset, pair) in wanted.enumerated() {
             guard let hash = pair.value["hash"] as? String, hash.count >= 2
@@ -165,9 +304,35 @@ enum ResourceDownloader {
                 sha1: hash, to: destination,
                 stage: "国内源：资产 \(offset + 1)/\(wanted.count)",
                 base: fraction, span: 0, onProgress: onProgress)
+            // Retain in object-store layout for assembly.
+            let stored = staging.appendingPathComponent(
+                "assets/objects/\(hash.prefix(2))/\(hash)")
+            try FileManager.default.createDirectory(
+                at: stored.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: stored.path) {
+                try? FileManager.default.copyItem(at: destination, to: stored)
+            }
+        }
+        // Record retained inputs + jar SHA-256 for the assembly
+        // version-pin check (pack manifest pins this exact jar).
+        let info: [String: Any] = [
+            "version": latest,
+            "clientJar": jarURL.lastPathComponent,
+            "clientSHA1": clientSHA1,
+            "clientSHA256": sha256Hex(ofFile: jarURL) ?? "",
+            "assetIndexSHA1": indexSHA1,
+            "downloadedAt": ISO8601DateFormatter().string(from: Date()),
+        ]
+        if let data = try? JSONSerialization.data(
+            withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(
+                to: staging.appendingPathComponent("download-info.json"),
+                options: .atomic)
         }
         onProgress(Progress(
-            stage: "完成（\(latest)）：重启 App 后进入游戏即真标题画面",
+            stage: "完成（\(latest)）：重启 App 后真标题；jar/索引已保留，"
+                + "导入表包后可在版本页组装完整资源",
             fraction: 1))
     }
 
@@ -417,6 +582,18 @@ enum ResourceDownloader {
             }
         }
         if !buffer.isEmpty { try handle.write(contentsOf: buffer) }
+    }
+
+    static func sha256Hex(ofFile url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url)
+        else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try? handle.read(upToCount: 1 << 20),
+              !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private static func sha1Hex(ofFile url: URL) -> String? {

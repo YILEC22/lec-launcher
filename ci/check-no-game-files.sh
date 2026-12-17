@@ -4,9 +4,19 @@
 # Usage: ci/check-no-game-files.sh <dir> [dir...]
 set -euo pipefail
 
+if [ "$#" -eq 0 ]; then
+  echo "usage: check-no-game-files.sh <dir> [dir...]" >&2
+  exit 2
+fi
 status=0
 for dir in "$@"; do
-  [ -d "$dir" ] || continue
+  # A missing directory is a failure, not a pass: a typo'd artifact
+  # path must not turn this gate into a vacuous green.
+  if [ ! -d "$dir" ]; then
+    echo "FAIL: $dir does not exist; cannot check it for game files" >&2
+    status=1
+    continue
+  fi
   # -iname covers case variants; .git internals are not build output.
   # engine/upstream is the pinned Horizon checkout (gitignored, fetched
   # by ci/prepare-upstream.sh): its own test fixtures are not LEC game

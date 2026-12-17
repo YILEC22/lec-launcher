@@ -102,7 +102,18 @@ final class ShellCallbacks: NSObject {
     private func presentLauncher() -> Int32 {
         guard launcher == nil, let presenter else { return 1 }
         let page = LauncherViewController(onEnter: { [weak self] in
-            self?.launcher?.dismiss(animated: true)
+            // Entering the game: dismiss the portrait shell, then
+            // put the touch overlay over the landscape engine window.
+            self?.launcher?.dismiss(animated: true) {
+                if let window = UIApplication.shared.connectedScenes
+                    .compactMap({ $0 as? UIWindowScene })
+                    .flatMap({ $0.windows })
+                    .first(where: { $0.isKeyWindow })
+                {
+                    TouchControlsOverlay.refreshSettings()
+                    TouchControlsOverlay.install(in: window)
+                }
+            }
             self?.launcher = nil
         })
         page.modalPresentationStyle = .fullScreen

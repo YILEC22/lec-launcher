@@ -9,9 +9,15 @@
  * LEC_APP_STATE_SHELL, and returns LEC_STATUS_ENGINE_NOT_EMBEDDED before
  * UIApplicationMain has run, so the Swift entry can fall back to the
  * shell-only UIKit app. Engine build (ci/build-engine-app.sh): that
- * return is gone; lec_app_main enters the Horizon engine core
- * (title-only first) and never returns on success. A pre-loop failure
- * returns LEC_STATUS_ENGINE_FAILED after the present_error callback.
+ * return is gone; lec_app_main enters the Horizon engine core and
+ * never returns on success. The bridge decides the mode: a complete
+ * prepared resources root (manifest schema 7 + computed tables +
+ * font + data/) starts full, anything else falls back to title-only
+ * with the missing pieces named in the boot log. A pre-loop failure
+ * returns LEC_STATUS_ENGINE_FAILED after the present_error callback
+ * and records the reason in <home>/lec-last-error.txt for the
+ * fallback launcher home (no presenter exists before
+ * UIApplicationMain, so the error page is that home, not black).
  */
 #ifndef LEC_BRIDGE_H
 #define LEC_BRIDGE_H
@@ -82,13 +88,25 @@ struct lec_shell_callbacks {
 };
 
 /* Launch configuration injected by the shell. Paths absolute UTF-8;
- * resources_dir may be NULL (picker asks first). */
+ * resources_dir may be NULL (picker asks first). Layout append-only
+ * within ABI v2: a config ending after title_only is still accepted,
+ * with the appended card fields defaulted. */
 struct lec_launch_config {
     uint32_t struct_size;
     const char *resources_dir;
     const char *game_dir;
     const char *home_dir;
+    /* Shell's requested mode (non-zero = title-only). The bridge
+     * re-checks the root and decides the effective mode; both are
+     * written to the boot log. */
     int title_only;
+    /* Appended: offline card name or NULL. Validated 3-16 chars
+     * [A-Za-z0-9_]; invalid is dropped and logged. The engine
+     * derives the offline UUID from the name. */
+    const char *player_name;
+    /* Appended: -1 unknown, 0 classic/wide, 1 slim (default-skin
+     * model choice; custom skin files are not wired). */
+    int player_slim;
 };
 
 uint32_t lec_bridge_abi_version(void);
@@ -106,8 +124,25 @@ int lec_app_main(const struct lec_shell_callbacks *callbacks,
 int lec_shell_present_launcher(void);
 /* Picker result; NULL path = cancelled. SHELL state only. */
 int lec_shell_provide_resources(const char *path);
-/* Terminal ERROR state + present_error callback. */
+/* Terminal ERROR state + present_error callback. Also records the
+ * message in <home>/lec-last-error.txt for the launcher home. */
 int lec_app_fail(const char *message);
+/* Assembly progress: fraction 0..1, or -1 with a log message.
+ * Called on the assembling thread. */
+typedef void (*lec_progress_fn)(void *context, double fraction,
+                                const char *message);
+/* On-device assembly (engine build only): user table pack + own
+ * verified client jar / asset index / asset-object store -> prepared
+ * resources root at out_dir (upstream horizon-prepare assemble; the
+ * pack manifest pins the jar by SHA-256 and a mismatch is refused).
+ * Synchronous and slow: call off the main thread. The shell owns
+ * staging/swap and free-space checks. Reason for failure is copied
+ * into error_buffer when provided. */
+int lec_assemble_resources(const char *facts_zip, const char *client_jar,
+                           const char *asset_index, const char *assets_dir,
+                           const char *out_dir, lec_progress_fn progress,
+                           void *context, char *error_buffer,
+                           size_t error_capacity);
 /* Placeholder check of a user-provided resources directory. */
 int lec_resources_check(const char *path);
 /* Deprecated v1 entry; use lec_app_main. */
@@ -116,8 +151,39 @@ int lec_lifecycle_event(int event);
 /* Static string; do not free. */
 const char *lec_status_message(int code);
 
+/* Touch layer (src/touch.rs, docs/TOUCH.md): semantic input from the
+ * shell's on-screen controls. The overlay writes state; the engine's
+ * registered input source reads it. No desktop key/mouse synthesis. */
+enum lec_touch_button {
+    LEC_TOUCH_JUMP = 0,
+    LEC_TOUCH_SNEAK = 1,
+    LEC_TOUCH_SPRINT = 2,
+    LEC_TOUCH_ATTACK = 3, /* held, like left mouse */
+    LEC_TOUCH_USE = 4,    /* held, like right mouse (place) */
+    LEC_TOUCH_INVENTORY = 5,
+    LEC_TOUCH_DROP = 6,
+    LEC_TOUCH_SWAP_OFFHAND = 7
+};
+/* Register the engine input source; idempotent, no-op shell-only.
+ * lec_app_main already calls it before entering the engine. */
+int lec_touch_register(void);
+/* Overlay shown/hidden; disabling clears every held input. */
+void lec_touch_set_enabled(int enabled);
+/* Joystick tilt, left/forward each -1..1, (0,0) at rest. */
+void lec_touch_set_move(float left, float forward);
+/* Look-drag delta in overlay points (y down), accumulated per frame. */
+void lec_touch_look_delta(double dx_points, double dy_points);
+void lec_touch_set_button(int button, int down);
+/* User look sensitivity multiplier, clamped 0.1..4.0. */
+void lec_touch_set_sensitivity(double sensitivity);
+/* Clear joystick, look backlog and buttons (menu/background). */
+void lec_touch_reset(void);
+/* Static string; do not free. */
+const char *lec_status_message(int code);
+
 #ifdef __cplusplus
 }
 #endif
 
 #endif /* LEC_BRIDGE_H */
+
