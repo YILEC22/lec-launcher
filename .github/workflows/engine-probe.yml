@@ -48,6 +48,18 @@ jobs:
       - name: Fetch pinned upstream source (public, no game files)
         run: bash ci/fetch-upstream.sh "$RUNNER_TEMP/horizon"
 
+      # Our own minimal iOS platform patches (P1-P3: clipboard, keyboard
+      # extensions, wgpu Apple=Metal only). Failing to apply is a hard
+      # error: probing an unpatched tree would just re-measure probe #3.
+      - name: Apply LEC engine patches P1-P3
+        run: |
+          for patch in engine/patches/0*.patch; do
+            echo "Applying $patch"
+            git -C "$RUNNER_TEMP/horizon" apply --check "$GITHUB_WORKSPACE/$patch"
+            git -C "$RUNNER_TEMP/horizon" apply "$GITHUB_WORKSPACE/$patch"
+          done
+          git -C "$RUNNER_TEMP/horizon" status --short
+
       - name: Install Rust toolchain and iOS target
         run: |
           rustup toolchain install "${{ steps.pin.outputs.toolchain }}" --profile minimal
@@ -68,7 +80,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ${{ runner.temp }}/horizon/target
-          key: engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ github.run_id }}
+          key: engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('engine/patches/*.patch') }}-${{ github.run_id }}
           restore-keys: |
             engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-
             engine-probe-${{ steps.pin.outputs.commit }}-
@@ -78,6 +90,7 @@ jobs:
         env:
           PROBE_STRICT: ${{ inputs.strict }}
           PROBE_TARGET: ${{ steps.pin.outputs.target }}
+          PROBE_PATCHES: "LEC engine/patches P1-P3 applied"
         run: bash ci/engine-probe.sh "$RUNNER_TEMP/horizon" probe-output
 
       - name: Ensure no game files in repo or probe output
@@ -107,4 +120,4 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ${{ runner.temp }}/horizon/target
-          key: engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ github.run_id }}
+          key: engine-probe-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('engine/patches/*.patch') }}-${{ github.run_id }}
