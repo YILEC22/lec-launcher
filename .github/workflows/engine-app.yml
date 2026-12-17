@@ -2,17 +2,39 @@ name: Engine app build
 
 # Manual only: a cold engine build is tens of minutes on a macOS
 # runner, so this is not a per-push gate. It fetches the pinned
-# Horizon baseline, applies LEC patches 0001-0007, builds lec-bridge
-# with the `engine` feature (audio/controllers/extras off, system
-# allocator) and links it into the unsigned iOS app
-# (ci/build-engine-app.sh). Green proves compile + link with the
-# engine core in the binary. It does not prove signing, installing,
-# launching, Metal presentation, or the title screen — those need a
-# device.
+# Horizon baseline, applies LEC patches, builds lec-bridge with the
+# `engine` feature (audio/controllers/extras off, system allocator),
+# links it into the unsigned iOS app and packages a directly
+# signable unsigned IPA (ci/build-engine-app.sh + ci/package-ipa.sh).
+# Green proves compile + link with the engine core in the binary. It
+# does not prove signing, installing, launching, Metal presentation,
+# or the title screen — those need a device.
 #
 # No self-requeue loop (see engine-probe.yml): if a run is cancelled
-# while queued, press "Re-run jobs". The cargo cache is saved even on
-# failure so the rerun is not cold.
+# while queued, press "Re-run jobs".
+#
+# Cache design (why builds used to stay ~45-60 min despite a cache):
+# 1. Fresh checkout + fresh upstream fetch gave every source file a
+#    "now" mtime, newer than restored artifacts, so cargo recompiled
+#    the engine every run. ci/source-stamp.sh rewinds mtimes when a
+#    content hash proves inputs are unchanged.
+# 2. The old single cache key contained github.run_id, so every run
+#    saved a brand-new multi-GB entry and LRU-evicted the previous
+#    ones (10 GB repo cap). Keys are now stable hashes of the inputs
+#    that actually determine each cache's contents, split so a
+#    Swift-only change (the common round) is an exact target hit and
+#    skips both recompiling and re-uploading the cache.
+# 3. ci/prune-cargo-cache.sh drops what the release iOS build never
+#    reuses (host debug trees, incremental state, .crate tarballs)
+#    before saving, so saves are smaller and evict less.
+# Caches are still saved even when the build fails (split
+# restore/save), so a rerun after a failure is not cold. One known
+# residue: if the first build for a given input hash fails partway,
+# its partial target is saved under that hash and later exact-hit
+# runs will not re-save the completed target; the missing crates
+# then recompile each run until any hashed input changes. Accepted:
+# it needs a failed first build for that exact input set, and any
+# bridge/patch/lockfile edit escapes it.
 
 "on":
   workflow_dispatch:
@@ -47,45 +69,123 @@ jobs:
           rustup target add aarch64-apple-ios
           rustc --version && cargo --version && xcodebuild -version
 
-      # Split restore/save so the cache is written even when the build
-      # fails: most of the dependency graph still compiled.
-      - name: Restore cargo cache
+      # Registry/git contents are determined by the lockfile alone.
+      - name: Restore cargo registry cache
+        id: registry-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.lock') }}-${{ github.run_id }}
+          key: cargo-registry-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-
-            engine-app-${{ steps.pin.outputs.commit }}-
-            engine-app-
+            cargo-registry-macos15intel-${{ steps.pin.outputs.toolchain }}-
 
-      - name: Build unsigned app with engine linked (smoke)
+      # Target contents are determined by toolchain + pinned upstream
+      # + patches + workspace manifest/lockfile + lec-bridge sources
+      # + the build script's cargo flags. Swift shell files are
+      # deliberately not in the key: shell-only rounds must hit. This
+      # hashFiles set must stay in sync with ci/source-stamp.sh's
+      # input hash (see there for why).
+      - name: Restore engine target cache
+        id: target-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: target
+          key: engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/build-engine-app.sh') }}
+          restore-keys: |
+            engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-
+            engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-
+            # One-time bridge from the old combined cache key, so the
+            # first run under this scheme reuses compiled registry
+            # dependencies instead of going fully cold. It carries no
+            # source stamp, so Horizon crates still rebuild that once.
+            engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-
+
+      - name: Cache status
         run: |
-          SYMROOT="$RUNNER_TEMP/Build" ENGINE_APP_OUT="$RUNNER_TEMP/engine-app" \
-            bash ci/build-engine-app.sh
+          echo "registry exact hit: ${{ steps.registry-cache.outputs.cache-hit }}"
+          echo "target exact hit:   ${{ steps.target-cache.outputs.cache-hit }}"
+          du -sh target ~/.cargo/registry 2>/dev/null || true
+
+      # build-engine-app.sh ends with ci/verify-artifact.sh
+      # --require-symbols (icon, engine symbols, no game files, IPA
+      # structure/sha256), so a green build means a verified artifact.
+      # The log is kept as its own artifact below, failure included:
+      # the Actions web log is not always reachable when triaging.
+      - name: Build unsigned app + IPA with engine linked (smoke)
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          set -o pipefail
+          SYMROOT="$RUNNER_TEMP/Build" ENGINE_IPA_OUT="$RUNNER_TEMP/engine-app/LEC.ipa" \
+            bash ci/build-engine-app.sh 2>&1 | tee "$RUNNER_TEMP/logs/build.log"
+          ls -lh "$RUNNER_TEMP/engine-app/LEC.ipa"
+          shasum -a 256 "$RUNNER_TEMP/engine-app/LEC.ipa"
 
       - name: Check for game files
         if: always()
-        run: bash ci/check-no-game-files.sh .
+        run: |
+          bash ci/check-no-game-files.sh .
+          # Also the artifact dir itself (the checker fails on missing
+          # dirs by design, so only pass it once the build created it).
+          if [ -d "$RUNNER_TEMP/engine-app" ]; then
+            bash ci/check-no-game-files.sh "$RUNNER_TEMP/engine-app"
+          fi
 
-      - name: Upload unsigned app
+      # IPA only, not .app + .ipa: the IPA already contains the app,
+      # and uploading both doubled artifact size. compression-level 0
+      # because an IPA is already a zip; recompressing wastes minutes.
+      - name: Upload unsigned IPA
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: lec-engine-app-unsigned-${{ steps.pin.outputs.commit }}
-          path: ${{ runner.temp }}/engine-app
+          name: lec-ipa-unsigned-${{ steps.pin.outputs.commit }}
+          path: ${{ runner.temp }}/engine-app/LEC.ipa
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
 
-      - name: Save cargo cache even on failure
+      - name: Job summary
+        if: success()
+        run: |
+          {
+            echo "## LEC unsigned IPA"
+            echo ""
+            echo "- Artifact: \`lec-ipa-unsigned-${{ steps.pin.outputs.commit }}\` (LEC.ipa only)"
+            echo "- IPA size: $(stat -f%z "$RUNNER_TEMP/engine-app/LEC.ipa") bytes"
+            echo "- SHA256: \`$(shasum -a 256 "$RUNNER_TEMP/engine-app/LEC.ipa" | cut -d' ' -f1)\`"
+            echo "- Git sha: \`${{ github.sha }}\`, upstream pin: \`${{ steps.pin.outputs.commit }}\`"
+            echo "- Unsigned: signing/installing/launching not proven by CI."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build log
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lec-engine-app-logs
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Prune caches before saving
+        if: always()
+        run: bash ci/prune-cargo-cache.sh target "$HOME/.cargo"
+
+      # Save only on exact miss: on an exact hit the cache already
+      # holds these bytes, and re-saving under a new key was the old
+      # eviction churn. Still saved on build failure (always()).
+      - name: Save cargo registry cache
+        if: always() && steps.registry-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.lock') }}-${{ github.run_id }}
+          key: cargo-registry-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Save engine target cache
+        if: always() && steps.target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target
+          key: engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/build-engine-app.sh') }}
