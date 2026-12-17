@@ -1,7 +1,25 @@
 [workspace]
 members = ["crates/lec-bridge"]
+# The pinned Horizon checkout lives here in CI (gitignored, fetched by
+# ci/prepare-upstream.sh). Without this exclude, cargo auto-adopts the
+# upstream path dependencies into this workspace and their
+# workspace-inherited fields (license, lints) resolve against the wrong
+# root. Upstream keeps its own workspace; lec-bridge path-depends on
+# two of its crates behind the `engine` feature.
+exclude = ["engine/upstream"]
 resolver = "2"
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.95"
+
+# Mirror of upstream's [patch.crates-io] (pinned baseline Cargo.toml):
+# patch tables only apply from the workspace root being built, so
+# without this the engine would silently link unpatched crates.io
+# wgpu-hal/naga/libmimalloc-sys — upstream's wgpu-hal patch includes a
+# Metal-backend crash fix. Paths point into the prepared checkout;
+# keep in sync when bumping the pin in engine/UPSTREAM.toml.
+[patch.crates-io]
+wgpu-hal = { path = "engine/upstream/third_party/wgpu-hal" }
+naga = { path = "engine/upstream/third_party/naga" }
+libmimalloc-sys = { path = "engine/upstream/third_party/libmimalloc-sys" }

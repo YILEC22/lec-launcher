@@ -156,12 +156,13 @@ None，永不 handoff，channel 关闭不误报 panic）→ 菜单门控：不�
 ## 验证顺序
 
 1. ~~探针 horizon-theme~~（已过）；~~mod-host/game iOS check~~（P4b/P4c 后已过，占位口径）。
-2. ~~外壳入口改造（方案 A 状态机）~~（2026-12-17 已落骨架：lec-bridge ABI v2 回调表 + Shell/Engine/Error 状态机，Swift 去 @main 走 main.swift，未链库时回退 UIKit 外壳；P5 建窗/exit/触控为 0007 草案，iOS check 过）+ 静态库链接进 App（Skeleton #8 Swift 编过后已备：ci/build-ios-shell.sh cargo 编桥 + LEC_BRIDGE_LINKED 链接 + nm 验 _lec_app_main，待 workflow 上传后 CI 验）。
-3. 零资产上屏冒烟：boot 画面 + redraw/present 测量 + 回前台 surface。
-4. 合成最小资产目录（自制 PNG + 最小 font/lang，不用 Mojang 文件）
+2. ~~外壳入口改造（方案 A 状态机）~~ + ~~桥静态库链接进 App~~（Skeleton #11 全绿，lec-bridge 真链入）。
+3. 引擎链入（2026-12-17 已备，CI 待验）：lec-bridge `engine` feature 依赖打补丁的 horizon-game `run_client`（default-features 关：音频/手柄/extras 不进；system-allocator 关 mimalloc 全局分配器，但 libmimalloc-sys 仍无条件编译链接），ENGINE_NOT_EMBEDDED 返回只剩 shell-only 构建。ci/prepare-upstream.sh 克隆固定基线+打 0001–0007 到 engine/upstream（gitignored；cargo 解析 workspace 就需要它在，shell-only job 也要先备）；ci/build-engine-app.sh 编引擎静态库、用 rustc 报的 native-static-libs 链接 App、nm 验 _lec_app_main 与 run_client 符号；手动 workflow engine-app.yml（缓存失败也存）。根 Cargo.toml 镜像上游 [patch.crates-io]（wgpu-hal/naga/libmimalloc-sys 指 third_party），否则会静默链未打补丁的 crates.io 版——上游 wgpu-hal 补丁含 Metal 崩溃修复。resources 未选时引擎跑 LEC 自有空目录（零资产 boot 冒烟），picker 循环内接线未做。主线程栈：库入口不调 prepare_main（无 guest），引擎递归深度真机待测。
+4. 零资产上屏冒烟：boot 画面 + redraw/present 测量 + 回前台 surface。
+5. 合成最小资产目录（自制 PNG + 最小 font/lang，不用 Mojang 文件）
    桌面/真机验 title-only 不退出、菜单可点（触控翻译后）。
-5. 真资产标题画面：内存、启动阻塞段（resumed/finish 同步建 renderer
+6. 真资产标题画面：内存、启动阻塞段（resumed/finish 同步建 renderer
    在主线程）、watchdog。
 
-仍未验证：C 库真 SDK 编译（mimalloc/ring）、全部链接、Metal surface、
+仍未验证：引擎 App 真 Mac 链接（engine-app workflow 首跑）、C 库真 SDK 编译（mimalloc/ring）、Metal surface、
 主线程栈深度、图集真实内存、IME 事件形态、标题子画面深层触达。

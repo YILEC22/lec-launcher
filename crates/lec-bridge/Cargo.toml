@@ -3,15 +3,34 @@ name = "lec-bridge"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
-description = "LEC self-written C ABI bridge between the iOS shell and the future embedded engine"
+description = "LEC self-written C ABI bridge between the iOS shell and the embedded Horizon engine core"
 publish = false
 
 [lib]
 name = "lec_bridge"
 crate-type = ["staticlib", "rlib"]
 
-# Deliberately no dependencies yet, and deliberately no Horizon dependency:
-# the engine baseline is probed first (see docs/ENGINE_PROBE.md). Adding a
-# path/git dependency here before the probe passes would fake an integration
-# that does not exist.
+# The engine is opt-in so the shell-only smoke build (ci/build-ios-shell.sh)
+# and host tests stay engine-free. With `engine`, lec_app_main calls the
+# patched horizon-game `run_client` (title-only first) and never returns
+# ENGINE_NOT_EMBEDDED.
+#
+# The upstream checkout is not in this repository: CI fetches the pinned
+# baseline into engine/upstream (gitignored) and applies
+# engine/patches/0001-0007 before building (ci/prepare-upstream.sh).
+# Cargo still needs those manifests to exist to resolve this workspace
+# even with the feature off, so every cargo job prepares upstream first.
+#
+# default-features = false on purpose: audio, controllers and
+# horizon-extras stay off for the title-screen milestone.
+# system-allocator: Rust allocations use the system heap instead of
+# mimalloc as the global allocator. Note libmimalloc-sys is still an
+# unconditional horizon-threads dependency (allocator stats), so its C
+# code still compiles and links; only the global-allocator override is
+# off. Revisit once the title screen runs on a device.
+[features]
+engine = ["dep:horizon-game", "dep:horizon-client"]
+
 [dependencies]
+horizon-game = { path = "../../engine/upstream/crates/horizon-game", default-features = false, features = ["system-allocator"], optional = true }
+horizon-client = { path = "../../engine/upstream/crates/horizon-client", default-features = false, features = ["system-allocator"], optional = true }

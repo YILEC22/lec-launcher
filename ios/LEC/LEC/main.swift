@@ -5,9 +5,11 @@ import UIKit
 // UIApplicationMain itself, never returns, and panics if UIKit already
 // started. So there is no @main AppDelegate: this entry does pre-launch
 // preparation, hands the callback table to lec_app_main, and only starts
-// UIKit itself when the bridge reports the engine is not embedded yet
-// (shell-only fallback). Once the engine is embedded, lec_app_main never
-// returns on success and the fallback below is unreachable.
+// UIKit itself when the bridge returns before the loop: engine not
+// embedded (shell-only build) or engine failed before the loop (error
+// already reported via callback; the shell page is terminal, restart
+// the app). In an engine build lec_app_main never returns on success
+// and the fallback below is unreachable.
 //
 // The call is behind LEC_BRIDGE_LINKED: ci/build-ios-shell.sh links
 // liblec_bridge.a and defines it (the CI smoke build), while a plain
@@ -38,10 +40,10 @@ let bridgeStatus: Int32 = gameDir.path.withCString { gamePath in
         return lec_app_main(&callbackTable, &config)
     }
 }
-// Reaching here means failure before the event loop started (today:
-// engine not embedded). Fall through to the shell-only UIKit app, which
-// shows that state honestly. Do not add a retry: one engine start per
-// process is the contract.
+// Reaching here means failure before the event loop started (engine
+// not embedded, or engine failed pre-loop). Fall through to the
+// shell-only UIKit app, which shows that state honestly. Do not add a
+// retry: one engine start per process is the contract.
 _ = bridgeStatus
 #endif
 

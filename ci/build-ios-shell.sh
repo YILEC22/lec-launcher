@@ -16,6 +16,11 @@
 # Prerequisites: pinned Rust toolchain + aarch64-apple-ios target
 # (CI installs them; see skeleton.yml), Xcode. Unsigned build; this
 # proves linking only, not signing, installing, or running.
+#
+# This is the shell-only shape (engine feature off). The engine build
+# is ci/build-engine-app.sh. Upstream is still prepared first: cargo
+# needs the engine path-dependency manifests to resolve the workspace
+# even with the feature off.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,6 +29,7 @@ cd "$ROOT"
 SYMROOT="${SYMROOT:-${RUNNER_TEMP:-/tmp}/lec-build}"
 LIB_DIR="$ROOT/target/aarch64-apple-ios/release"
 
+bash ci/prepare-upstream.sh
 cargo build -p lec-bridge --target aarch64-apple-ios --release
 ls -l "$LIB_DIR/liblec_bridge.a"
 

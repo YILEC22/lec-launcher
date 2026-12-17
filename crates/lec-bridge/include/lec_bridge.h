@@ -5,11 +5,13 @@
  * Swift entry prepares the callback table below and calls lec_app_main
  * once, before any UIApplicationMain.
  *
- * Current state: no engine is embedded yet. lec_app_main validates the
- * contract, stays in LEC_APP_STATE_SHELL, and returns
- * LEC_STATUS_ENGINE_NOT_EMBEDDED before UIApplicationMain has run, so the
- * Swift entry can fall back to the shell-only UIKit app. With an embedded
- * engine lec_app_main never returns on success.
+ * Shell-only build: lec_app_main validates the contract, stays in
+ * LEC_APP_STATE_SHELL, and returns LEC_STATUS_ENGINE_NOT_EMBEDDED before
+ * UIApplicationMain has run, so the Swift entry can fall back to the
+ * shell-only UIKit app. Engine build (ci/build-engine-app.sh): that
+ * return is gone; lec_app_main enters the Horizon engine core
+ * (title-only first) and never returns on success. A pre-loop failure
+ * returns LEC_STATUS_ENGINE_FAILED after the present_error callback.
  */
 #ifndef LEC_BRIDGE_H
 #define LEC_BRIDGE_H
@@ -31,7 +33,9 @@ enum lec_status {
     LEC_STATUS_RESOURCES_NOT_VERIFIED = 4,
     LEC_STATUS_UNKNOWN_LIFECYCLE_EVENT = 5,
     LEC_STATUS_ALREADY_STARTED = 6,
-    LEC_STATUS_WRONG_STATE = 7
+    LEC_STATUS_WRONG_STATE = 7,
+    /* Engine build only: run_client failed before the event loop. */
+    LEC_STATUS_ENGINE_FAILED = 8
 };
 
 /* Thin in-loop state machine. ERROR is terminal for the process. */

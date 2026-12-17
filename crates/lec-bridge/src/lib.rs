@@ -1,11 +1,15 @@
 //! LEC bridge: the self-written C ABI between the iOS shell (Swift/UIKit)
 //! and the engine that will later be embedded in the same process.
 //!
-//! Honest current state: **no engine is embedded yet.** `lec_app_main`
-//! validates the contract, records the shell state, and returns
+//! Two build shapes. Without the `engine` feature (shell-only smoke,
+//! host tests) `lec_app_main` validates the contract and returns
 //! [`status::ENGINE_NOT_EMBEDDED`] *before* any `UIApplicationMain` has
 //! run, so the Swift entry can fall back to the shell-only UIKit app.
-//! Once the engine is embedded that return path disappears: see below.
+//! With `engine` (ci/build-engine-app.sh) that return is gone:
+//! `lec_app_main` hands the injected paths to the patched Horizon
+//! engine core (`horizon_game::run_client`, title-only first) and
+//! never returns on success. Linking is CI-verified; running on a
+//! device is not yet.
 //!
 //! Ownership (plan A, docs/TITLE_SCREEN_PLAN.md): winit's iOS `run_app`
 //! calls `UIApplicationMain` itself and never returns, and panics if UIKit
@@ -54,6 +58,8 @@ pub mod status {
     pub const UNKNOWN_LIFECYCLE_EVENT: c_int = 5;
     pub const ALREADY_STARTED: c_int = 6;
     pub const WRONG_STATE: c_int = 7;
+    /// Engine build only: `run_client` failed before the event loop.
+    pub const ENGINE_FAILED: c_int = 8;
 }
 
 /// Thin in-loop state machine. Error is terminal for the process.
@@ -148,7 +154,10 @@ static BRIDGE: Mutex<Bridge> = Mutex::new(Bridge {
     error_message: None,
 });
 
+#[cfg(not(feature = "engine"))]
 const VERSION: &CStr = c"lec-bridge 0.2.0 (engine not embedded)";
+#[cfg(feature = "engine")]
+const VERSION: &CStr = c"lec-bridge 0.2.0 (Horizon engine core embedded, title-only)";
 
 /// Returns the C ABI version. Never fails.
 #[unsafe(no_mangle)]
@@ -163,10 +172,9 @@ pub extern "C" fn lec_bridge_version_string() -> *const c_char {
 }
 
 /// 1 if a real engine is embedded in this build, 0 otherwise.
-/// Currently always 0, on purpose.
 #[unsafe(no_mangle)]
 pub extern "C" fn lec_engine_is_embedded() -> c_int {
-    0
+    cfg!(feature = "engine") as c_int
 }
 
 /// Current app state (see `app_state`). Starts at SHELL.
@@ -178,11 +186,13 @@ pub extern "C" fn lec_app_state() -> c_int {
 /// Process entry, plan A. Called once from the Swift `main` before any
 /// `UIApplicationMain`, on the main thread.
 ///
-/// Today (no engine): validates and stores the callback table and config,
+/// Shell-only build: validates and stores the callback table and config,
 /// stays in SHELL state, returns ENGINE_NOT_EMBEDDED so Swift can run the
-/// shell-only UIKit fallback. With an embedded engine this drives winit's
-/// `run_app` and never returns on success; errors before the loop move to
-/// ERROR state, present via callback, and return a status.
+/// shell-only UIKit fallback. Engine build: drives winit's `run_app` via
+/// `run_client` and never returns on success; an error before the loop
+/// moves to ERROR state, presents via callback, and returns ENGINE_FAILED
+/// (Swift then falls back to the shell page; restart the app to retry,
+/// one engine start per process).
 ///
 /// # Safety
 /// `callbacks` and `config` must be null or point to valid structs whose
@@ -214,11 +224,15 @@ pub unsafe extern "C" fn lec_app_main(
         Ok(v) => v,
         Err(()) => return status::INVALID_ARGUMENT,
     };
-    if unsafe { opt_cstr(config.game_dir) }.is_err()
-        || unsafe { opt_cstr(config.home_dir) }.is_err()
-    {
-        return status::INVALID_ARGUMENT;
-    }
+    let game_dir = match unsafe { opt_cstr(config.game_dir) } {
+        Ok(v) => v,
+        Err(()) => return status::INVALID_ARGUMENT,
+    };
+    let home_dir = match unsafe { opt_cstr(config.home_dir) } {
+        Ok(v) => v,
+        Err(()) => return status::INVALID_ARGUMENT,
+    };
+    let title_only = config.title_only != 0;
 
     let Ok(mut bridge) = BRIDGE.lock() else {
         return status::WRONG_STATE;
@@ -231,11 +245,105 @@ pub unsafe extern "C" fn lec_app_main(
     // SAFETY: table layout validated above; copying the plain-old-data
     // table (pointers + fn pointers) is the intended handover.
     bridge.callbacks = Some(unsafe { std::ptr::read(callbacks) });
-    bridge.resources_dir = resources_dir;
-    // No engine yet: hand control back before UIApplicationMain so the
-    // shell-only fallback can run. This return must be removed when the
-    // engine is embedded, not worked around in Swift.
-    status::ENGINE_NOT_EMBEDDED
+    bridge.resources_dir = resources_dir.clone();
+    drop(bridge);
+
+    #[cfg(not(feature = "engine"))]
+    {
+        let _ = (resources_dir, game_dir, home_dir, title_only);
+        // Shell-only build: hand control back before UIApplicationMain
+        // so the UIKit fallback can run.
+        status::ENGINE_NOT_EMBEDDED
+    }
+    #[cfg(feature = "engine")]
+    {
+        run_embedded_engine(resources_dir, game_dir, home_dir, title_only)
+    }
+}
+
+/// Engine build only: build the launch paths and enter the engine.
+/// Never returns on success (winit owns `UIApplicationMain`); an `Err`
+/// from `run_client` means failure before the loop, reported through
+/// the terminal error callback.
+#[cfg(feature = "engine")]
+fn run_embedded_engine(
+    resources_dir: Option<String>,
+    game_dir: Option<String>,
+    home_dir: Option<String>,
+    title_only: bool,
+) -> c_int {
+    use std::path::PathBuf;
+    let (Some(game_dir), Some(home_dir)) = (game_dir, home_dir) else {
+        return fail_before_loop("game/home directory was not injected by the shell");
+    };
+    let game_dir = PathBuf::from(game_dir);
+    // No user resources yet: title-only zero-asset smoke runs against an
+    // empty LEC-owned directory (boot screen, no game files). A chosen
+    // folder arrives via config later; the picker flow inside the loop
+    // is not wired yet, so do not pretend otherwise.
+    let resources = match resources_dir {
+        Some(dir) => {
+            // Keep security-scoped access open while the engine reads.
+            let (retain, context) = callback_parts(|cb| (cb.retain_resource_access, cb.context));
+            if let Some(retain) = retain {
+                if let Ok(c_path) = std::ffi::CString::new(dir.as_str()) {
+                    // SAFETY: callback contract; main thread.
+                    if unsafe { retain(context, c_path.as_ptr()) } != status::OK {
+                        return fail_before_loop("could not retain access to the resources folder");
+                    }
+                }
+            }
+            PathBuf::from(dir)
+        }
+        None => {
+            let dir = game_dir.join("title-resources");
+            if let Err(error) = std::fs::create_dir_all(&dir) {
+                return fail_before_loop(&format!("could not create {}: {error}", dir.display()));
+            }
+            dir
+        }
+    };
+    if let Ok(mut bridge) = BRIDGE.lock() {
+        bridge.state = app_state::ENGINE;
+    }
+    // Main-thread stack: the desktop entry switches to a ~136 MiB guest
+    // stack; iOS has no such branch and the library entry deliberately
+    // does not call prepare_main (no code mods, no guest). Engine
+    // recursion depth on the iOS main thread is a device measurement
+    // still to make, not an assumption baked in here.
+    match horizon_game::run_client(horizon_client::entry::ClientLaunch {
+        resources,
+        game_dir,
+        home: PathBuf::from(home_dir),
+        player_name: None,
+        title_only,
+    }) {
+        Ok(()) => status::OK,
+        Err(error) => fail_before_loop(&format!("engine failed before the event loop: {error}")),
+    }
+}
+
+#[cfg(feature = "engine")]
+fn callback_parts<T>(pick: impl FnOnce(&LecShellCallbacks) -> T) -> T
+where
+    T: Default,
+{
+    match BRIDGE.lock() {
+        Ok(bridge) => match &bridge.callbacks {
+            Some(cb) => pick(cb),
+            None => T::default(),
+        },
+        Err(_) => T::default(),
+    }
+}
+
+#[cfg(feature = "engine")]
+fn fail_before_loop(message: &str) -> c_int {
+    if let Ok(c_message) = std::ffi::CString::new(message) {
+        // SAFETY: valid NUL-terminated string; terminal transition.
+        unsafe { lec_app_fail(c_message.as_ptr()) };
+    }
+    status::ENGINE_FAILED
 }
 
 /// Picker result from the shell. `path` is the chosen resources folder, or
@@ -342,7 +450,13 @@ pub unsafe extern "C" fn lec_engine_start(config_json: *const c_char) -> c_int {
     if config_json.is_null() {
         return status::INVALID_ARGUMENT;
     }
-    status::ENGINE_NOT_EMBEDDED
+    // Deprecated either way; do not claim the engine is absent in an
+    // engine build.
+    if cfg!(feature = "engine") {
+        status::WRONG_STATE
+    } else {
+        status::ENGINE_NOT_EMBEDDED
+    }
 }
 
 /// Lifecycle notification. With an embedded engine winit receives these
@@ -375,6 +489,7 @@ pub extern "C" fn lec_status_message(code: c_int) -> *const c_char {
         status::UNKNOWN_LIFECYCLE_EVENT => c"unknown lifecycle event",
         status::ALREADY_STARTED => c"lec_app_main was already called",
         status::WRONG_STATE => c"call is not valid in the current app state",
+        status::ENGINE_FAILED => c"engine failed before the event loop started",
         _ => c"unknown status code",
     };
     message.as_ptr()
@@ -462,10 +577,15 @@ mod tests {
             unsafe { lec_app_main(&no_picker, &config()) },
             status::INVALID_ARGUMENT
         );
+        // Engine builds would enter run_client here; host tests only
+        // exercise the shell-only shape.
+        #[cfg(not(feature = "engine"))]
         assert_eq!(
             unsafe { lec_app_main(&table(), &config()) },
             status::ENGINE_NOT_EMBEDDED
         );
+        #[cfg(feature = "engine")]
+        return;
         assert_eq!(lec_app_state(), app_state::SHELL);
         assert_eq!(
             unsafe { lec_app_main(&table(), &config()) },
@@ -495,11 +615,15 @@ mod tests {
 
     #[test]
     fn engine_is_honestly_absent() {
-        assert_eq!(lec_engine_is_embedded(), 0);
+        assert_eq!(lec_engine_is_embedded(), cfg!(feature = "engine") as c_int);
         let config = CString::new("{}").unwrap();
         assert_eq!(
             unsafe { lec_engine_start(config.as_ptr()) },
-            status::ENGINE_NOT_EMBEDDED
+            if cfg!(feature = "engine") {
+                status::WRONG_STATE
+            } else {
+                status::ENGINE_NOT_EMBEDDED
+            }
         );
         assert_eq!(
             unsafe { lec_engine_start(std::ptr::null()) },
