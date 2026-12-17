@@ -105,3 +105,11 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   文案扩到 `target_vendor = "apple"`、`vulkan_req` 的 Vulkan 收集限
   非 Apple；gfx 测试新增 iOS 断言（所有 GraphicsApi 的
   `backend_order` 与 `device_search` 都只有 Metal）。
+- **0011 真标题资源接通（占位只在无字体时）**：0009 的占位在
+  title-only 时无条件画，会盖住真标题。本补丁在 `StartupMenu::new`
+  按资源根下 `assets/minecraft/font/default.json` 是否存在决定
+  `lec_placeholder`：无字体（零资产）画酒红金条占位，有字体则
+  落回上游真标题绘制。资源根由外壳在引擎启动前解析已存 bookmark
+  传入（启动页选文件夹、重启 App 生效，引擎一次进程只启动一次）；
+  启动页按字体/语言/全景/界面四类校验并明示缺项。资源形态与
+  在线下载评估见 docs/RESOURCES.md。

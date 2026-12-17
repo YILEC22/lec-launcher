@@ -281,20 +281,22 @@ fn run_embedded_engine(
         return fail_before_loop("game/home directory was not injected by the shell");
     };
     let game_dir = PathBuf::from(game_dir);
-    // No user resources yet: title-only zero-asset smoke runs against an
-    // empty LEC-owned directory (boot screen, no game files). A chosen
-    // folder arrives via config later; the picker flow inside the loop
-    // is not wired yet, so do not pretend otherwise.
+    // User resources arrive via config: the shell resolves the saved
+    // folder bookmark before lec_app_main, so the title loader reads
+    // that root this run. No folder yet: title-only zero-asset smoke
+    // runs against an empty LEC-owned directory (placeholder, no game
+    // files). Picking a folder mid-run applies on the next launch.
     let resources = match resources_dir {
         Some(dir) => {
             // Keep security-scoped access open while the engine reads.
             let (retain, context) = callback_parts(|cb| (cb.retain_resource_access, cb.context));
             if let Some(retain) = retain {
                 if let Ok(c_path) = std::ffi::CString::new(dir.as_str()) {
-                    // SAFETY: callback contract; main thread.
-                    if unsafe { retain(context, c_path.as_ptr()) } != status::OK {
-                        return fail_before_loop("could not retain access to the resources folder");
-                    }
+                    // SAFETY: callback contract; main thread. Failure
+                    // is not fatal: the shell may already hold access
+                    // on the bookmarked parent folder (nested root),
+                    // and unreadable resources degrade to placeholder.
+                    let _ = unsafe { retain(context, c_path.as_ptr()) };
                 }
             }
             PathBuf::from(dir)

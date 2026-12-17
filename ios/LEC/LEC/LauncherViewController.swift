@@ -68,7 +68,7 @@ final class LauncherViewController: UIViewController {
         title.textAlignment = .center
 
         let subtitle = UILabel()
-        subtitle.text = "标题画面冒烟版 · 零资产可进入"
+        subtitle.text = "真标题画面 · 自备资源（无资源时占位）"
         subtitle.font = .systemFont(ofSize: 15, weight: .regular)
         subtitle.textColor = UIColor(white: 0.75, alpha: 1)
         subtitle.textAlignment = .center
@@ -143,21 +143,29 @@ final class LauncherViewController: UIViewController {
     }
 
     private func refreshResourceLabel() {
-        if let name = rememberedFolderName() {
-            resourceLabel.text = "资源：已选择「\(name)」（尚未校验内容）"
-        } else {
+        guard let url = rememberedFolder() else {
             resourceLabel.text = "资源：尚未选择自备资源文件夹"
+            return
+        }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        let root = ResourceRoot.detect(under: url)
+        let check = ResourceRoot.check(root)
+        if check.missing.isEmpty {
+            resourceLabel.text =
+                "资源「\(url.lastPathComponent)」：字体/语言/全景/界面齐全\n重启 App 后点进入游戏即真标题画面"
+        } else {
+            resourceLabel.text =
+                "资源「\(url.lastPathComponent)」缺：\(check.missing.joined(separator: "、"))\n请选择含 assets/minecraft 的资源根目录"
         }
     }
 
-    private func rememberedFolderName() -> String? {
+    private func rememberedFolder() -> URL? {
         guard let data = UserDefaults.standard.data(forKey: Self.bookmarkKey) else { return nil }
         var isStale = false
-        guard let url = try? URL(
+        return try? URL(
             resolvingBookmarkData: data, options: [],
             relativeTo: nil, bookmarkDataIsStale: &isStale)
-        else { return nil }
-        return url.lastPathComponent
     }
 }
 
@@ -175,5 +183,44 @@ extension LauncherViewController: UIDocumentPickerDelegate {
             UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         }
         refreshResourceLabel()
+    }
+}
+
+
+/// What the title screen reads from a user-provided resources root
+/// (engine title-only loader: UiResources over this directory).
+/// Layout is the prepared-resources shape: `assets/minecraft/...`
+/// directly under the root (a nested `resources/` is also accepted).
+/// Checking is read-only and downloads nothing.
+enum ResourceRoot {
+    static func detect(under url: URL) -> URL {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: url.appendingPathComponent("assets/minecraft").path) {
+            return url
+        }
+        let nested = url.appendingPathComponent("resources", isDirectory: true)
+        if fm.fileExists(atPath: nested.appendingPathComponent("assets/minecraft").path) {
+            return nested
+        }
+        return url
+    }
+
+    struct Check { var missing: [String] }
+
+    static func check(_ root: URL) -> Check {
+        let fm = FileManager.default
+        func has(_ relative: String) -> Bool {
+            fm.fileExists(atPath: root.appendingPathComponent(relative).path)
+        }
+        var missing: [String] = []
+        // Font is the readability gate: without it text draws nothing.
+        if !has("assets/minecraft/font/default.json") { missing.append("字体") }
+        if !has("assets/minecraft/lang/en_us.json")
+            && !has("assets/minecraft/lang/zh_cn.json") { missing.append("语言") }
+        if !has("assets/minecraft/textures/gui/title/background/panorama_0.png") {
+            missing.append("全景图")
+        }
+        if !has("assets/minecraft/textures/gui/sprites") { missing.append("界面图") }
+        return Check(missing: missing)
     }
 }

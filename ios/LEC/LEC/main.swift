@@ -21,25 +21,53 @@ let shellCallbacks = ShellCallbacks()
 var callbackTable = shellCallbacks.makeTable()
 
 // Sandbox locations injected into the engine; it must not guess
-// desktop-style home directories. Resources stay user-provided and are
-// asked for through the picker callback, so resources_dir starts nil.
+// desktop-style home directories. Resources are user-provided: if the
+// launcher saved a folder bookmark on a previous run, resolve it now
+// (before the engine starts, so its loader reads that root) and pass
+// it in. Picking a folder mid-run therefore takes effect on the next
+// launch -- one engine start per process is the contract.
 let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 let gameDir = documents.appendingPathComponent("game", isDirectory: true)
 let homeDir = documents.appendingPathComponent("home", isDirectory: true)
 try? FileManager.default.createDirectory(at: gameDir, withIntermediateDirectories: true)
 try? FileManager.default.createDirectory(at: homeDir, withIntermediateDirectories: true)
 
-let bridgeStatus: Int32 = gameDir.path.withCString { gamePath in
-    homeDir.path.withCString { homePath in
-        var config = lec_launch_config(
-            struct_size: UInt32(MemoryLayout<lec_launch_config>.size),
-            resources_dir: nil,
-            game_dir: gamePath,
-            home_dir: homePath,
-            title_only: 1)
-        return lec_app_main(&callbackTable, &config)
+// Resolve the saved resources bookmark, if any. Access is started
+// here and held for the process; the bridge retains it again on its
+// side while the engine reads. A stale/unresolvable bookmark means
+// zero-asset placeholder, honestly, not a crash.
+var retainedResourcesURL: URL?
+if let data = UserDefaults.standard.data(forKey: ShellCallbacks.bookmarkKey) {
+    var isStale = false
+    if let url = try? URL(
+        resolvingBookmarkData: data, options: [],
+        relativeTo: nil, bookmarkDataIsStale: &isStale),
+        url.startAccessingSecurityScopedResource()
+    {
+        retainedResourcesURL = ResourceRoot.detect(under: url)
     }
 }
+let resourcesPath = retainedResourcesURL?.path
+
+let bridgeStatus: Int32 = gameDir.path.withCString { gamePath in
+    homeDir.path.withCString { homePath in
+        // withCString on an Optional path: nil stays nil (zero-asset).
+        let call: (UnsafePointer<CChar>?) -> Int32 = { resources in
+            var config = lec_launch_config(
+                struct_size: UInt32(MemoryLayout<lec_launch_config>.size),
+                resources_dir: resources,
+                game_dir: gamePath,
+                home_dir: homePath,
+                title_only: 1)
+            return lec_app_main(&callbackTable, &config)
+        }
+        if let resourcesPath {
+            return resourcesPath.withCString { call($0) }
+        }
+        return call(nil)
+    }
+}
+_ = retainedResourcesURL
 // Reaching here means failure before the event loop started (engine
 // not embedded, or engine failed pre-loop). Fall through to the
 // shell-only UIKit app, which shows that state honestly. Do not add a

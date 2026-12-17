@@ -1,0 +1,42 @@
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -53,6 +53,10 @@
+     pub reload_packs: bool,
+     /// LEC P4 draft: title-only start; world/server entry is refused.
+     title_only: bool,
++    /// LEC: title-only with no readable title assets (no font under the
++    /// resources root), so the visible placeholder stands in for the
++    /// title. With user resources present the real title draws instead.
++    lec_placeholder: bool,
+     /// Browse mods' worker (`mod_browser`).
+     mod_jobs: super::mod_browser::Jobs,
+     perf: horizon_client::telemetry::Session,
+@@ -98,6 +102,11 @@
+             // Title-only never queues a world/server entry.
+             pending: if options.title_only { None } else { pending },
+             title_only: options.title_only,
++            lec_placeholder: options.title_only
++                && !options
++                    .resources
++                    .join("assets/minecraft/font/default.json")
++                    .is_file(),
+             ..Default::default()
+         };
+         menu.root = options.resources.clone();
+@@ -1433,11 +1442,12 @@
+     }
+ 
+     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
+-        // LEC title-only (zero-asset smoke): the boot screen is pure
++        // LEC title-only zero-asset smoke: the boot screen is pure
+         // black and the empty panorama stays black, so neither proves
+         // a frame reached the screen. Draw LEC's visible placeholder
+-        // instead, before and after the menu bundle arrives.
+-        if self.menu.title_only {
++        // instead. Once user resources with a font are present this
++        // is off and the real title below draws.
++        if self.menu.lec_placeholder {
+             let atlas = match &self.gui {
+                 Some(gui) => &gui.atlas,
+                 None => &self.boot,
