@@ -17,7 +17,7 @@ crate-type = ["staticlib", "rlib"]
 #
 # The upstream checkout is not in this repository: CI fetches the pinned
 # baseline into engine/upstream (gitignored) and applies
-# engine/patches/0001-0009 before building (ci/prepare-upstream.sh).
+# engine/patches/0001-0010 before building (ci/prepare-upstream.sh).
 # Cargo still needs those manifests to exist to resolve this workspace
 # even with the feature off, so every cargo job prepares upstream first.
 #

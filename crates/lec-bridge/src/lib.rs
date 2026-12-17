@@ -544,12 +544,14 @@ pub extern "C" fn lec_shell_present_launcher() -> c_int {
     use std::sync::atomic::{AtomicBool, Ordering};
     static PRESENTED: AtomicBool = AtomicBool::new(false);
     if PRESENTED.swap(true, Ordering::Relaxed) {
+        #[cfg(feature = "engine")]
+        boot_log::line("present_launcher: already presented");
         return status::OK;
     }
     #[cfg(feature = "engine")]
     boot_log::line("presenting launcher home");
     let (present, context) = callback_parts(|cb| (cb.present_launcher, cb.context));
-    match present {
+    let result = match present {
         // SAFETY: callback contract; main thread (event loop).
         Some(present) => {
             let result = unsafe { present(context) };
@@ -560,8 +562,14 @@ pub extern "C" fn lec_shell_present_launcher() -> c_int {
             }
             result
         }
-        None => status::WRONG_STATE,
-    }
+        None => {
+            PRESENTED.store(false, Ordering::Relaxed);
+            status::WRONG_STATE
+        }
+    };
+    #[cfg(feature = "engine")]
+    boot_log::line(&format!("present_launcher returned {result}"));
+    result
 }
 
 /// Picker result from the shell. `path` is the chosen resources folder, or

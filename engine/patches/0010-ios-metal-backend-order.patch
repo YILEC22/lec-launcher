@@ -1,0 +1,79 @@
+--- a/crates/horizon-client-render/src/gfx.rs
++++ b/crates/horizon-client-render/src/gfx.rs
+@@ -17172,6 +17172,12 @@
+                 [Backends::default()]
+             );
+             assert_eq!(order(api, "macos", "aarch64"), [Backends::default()]);
++            // iOS is not macOS, but likewise has Metal only: never Vulkan/GL.
++            assert_eq!(order(api, "ios", "aarch64"), [Backends::METAL]);
++            assert_eq!(
++                backend_order(api, "ios", "aarch64", true),
++                [Backends::METAL]
++            );
+         }
+     }
+     #[test]
+@@ -17210,6 +17216,13 @@
+                 [(vec![all], false), (vec![all], true)]
+             );
+         }
++        // iOS: Metal on a real GPU, then Metal allowing software; no Vulkan/GL.
++        for api in GraphicsApi::ALL {
++            assert_eq!(
++                search(api, "ios", "aarch64"),
++                [(vec![Backends::METAL], false), (vec![Backends::METAL], true)]
++            );
++        }
+     }
+     /// The second try at a backend shows the adapters wgpu hides for reporting
+     /// no Vulkan conformance version (Mesa's hasvk, which drives Ivy Bridge and
+--- a/crates/horizon-client-render/src/gfx/device.rs
++++ b/crates/horizon-client-render/src/gfx/device.rs
+@@ -84,7 +84,7 @@
+ /// OpenGL. Each is tried when the one before has no surface, adapter or device. A native
+ /// crash in the driver can't be caught in the game; the launcher switches the setting to
+ /// DirectX 12 after one at the renderer's start on Vulkan (#746) or, on Windows, OpenGL
+-/// (#18291). macOS has Metal only.
++/// (#18291). macOS and iOS have Metal only.
+ pub(crate) fn backend_order(
+     api: GraphicsApi,
+     os: &str,
+@@ -92,6 +92,9 @@
+     wgpu_backend: bool,
+ ) -> Vec<wgpu::Backends> {
+     use wgpu::Backends;
++    if os == "ios" {
++        return vec![Backends::METAL];
++    }
+     if os == "macos" || wgpu_backend {
+         return vec![Backends::default()];
+     }
+@@ -112,6 +115,7 @@
+         wgpu::Backends::VULKAN => "Vulkan",
+         wgpu::Backends::DX12 => "DirectX 12",
+         wgpu::Backends::GL => "OpenGL",
++        wgpu::Backends::METAL => "Metal",
+         _ => "graphics",
+     }
+ }
+@@ -561,7 +565,7 @@
+     allow_cpu: bool,
+ ) -> std::result::Result<Opened, NoDevice> {
+     let name = backends_name(backends);
+-    let vulkan_req = (cfg!(not(target_os = "macos"))
++    let vulkan_req = (cfg!(not(target_vendor = "apple"))
+         && backends.with_env().contains(wgpu::Backends::VULKAN))
+     .then(crate::render_slots::vulkan_device::collect_once);
+     let open = |dx12_compiler| {
+@@ -792,9 +796,9 @@
+ const NO_GPU_DRIVER: &str = "No graphics driver with Vulkan, DirectX 12 or OpenGL found: Horizon needs \
+      a GPU driver with one of them. Install the latest driver for your NVIDIA, AMD or Intel GPU and \
+      start the game again";
+-#[cfg(target_os = "macos")]
++#[cfg(target_vendor = "apple")]
+ const NO_GPU_DRIVER: &str = "No Metal graphics device found";
+-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
++#[cfg(not(any(target_os = "windows", target_vendor = "apple")))]
+ const NO_GPU_DRIVER: &str = "No Vulkan or OpenGL graphics driver found: Horizon needs the Vulkan loader \
+      (libvulkan.so.1) and a Vulkan driver for your GPU (Mesa's, or NVIDIA's), or OpenGL through EGL";
+ 

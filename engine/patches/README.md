@@ -94,3 +94,14 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   启动页含 logo/标题/资源状态/选自备资源文件夹/进入入口，
   LEC 自写界面）。资源选择目前只存 bookmark 并更新状态文案，
   引擎 title-only 不读该文件夹，内容校验未做。
+- **0010 iOS Metal backend order**：2026-12-17 真机第三版实测全黑屏，
+  `lec-boot.log` 显示 renderer 失败为「No Vulkan or OpenGL graphics
+  driver found … Vulkan surface / OpenGL surface 均无法创建」。根因：
+  0003 已把 Apple 的 wgpu 编译成只含 Metal，但运行时
+  `backend_order` 只对 `os == "macos"` 走默认后端，iOS（`os == "ios"`）
+  落到 Auto 的 Vulkan+GL，两个后端都没编进包，surface 必失败。本补丁
+  让 iOS 无条件只试 `Backends::METAL`（含 `WGPU_BACKEND` 已设时），
+  并同步一致性：`backends_name` 认 Metal、`NO_GPU_DRIVER` 的 Metal
+  文案扩到 `target_vendor = "apple"`、`vulkan_req` 的 Vulkan 收集限
+  非 Apple；gfx 测试新增 iOS 断言（所有 GraphicsApi 的
+  `backend_order` 与 `device_search` 都只有 Metal）。
