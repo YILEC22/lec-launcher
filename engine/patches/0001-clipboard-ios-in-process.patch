@@ -1,0 +1,65 @@
+diff --git a/crates/horizon-client-input/Cargo.toml b/crates/horizon-client-input/Cargo.toml
+index c212668..08a0fc0 100644
+--- a/crates/horizon-client-input/Cargo.toml
++++ b/crates/horizon-client-input/Cargo.toml
+@@ -15,7 +15,7 @@ horizon-threads = { path = "../horizon-threads" }
+ winit = "0.30.13"
+ log = "0.4"
+ png = "0.18"
+-[target.'cfg(not(target_os = "android"))'.dependencies]
++[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+ arboard = { version = "3.6.1", default-features = false, features = ["wayland-data-control"] }
+ 
+ [dev-dependencies]
+diff --git a/crates/horizon-client-input/src/clipboard.rs b/crates/horizon-client-input/src/clipboard.rs
+index d7b28e5..f87ca0b 100644
+--- a/crates/horizon-client-input/src/clipboard.rs
++++ b/crates/horizon-client-input/src/clipboard.rs
+@@ -4,7 +4,7 @@
+ //! `ChatFormatting.stripFormatting`.
+ 
+ use std::cell::RefCell;
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", target_os = "ios")))]
+ use std::cell::RefMut;
+ use winit::keyboard::{Key, KeyCode, PhysicalKey};
+ 
+@@ -130,7 +130,7 @@ pub trait Clipboard {
+ /// It reads and writes through `&self`, as a mod's `ClientHost` reaches it.
+ #[derive(Default)]
+ pub struct SystemClipboard {
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     system: RefCell<Option<arboard::Clipboard>>,
+     /// The text Horizon last copied (`horizon-ctl status`).
+     copied: RefCell<Option<String>>,
+@@ -142,7 +142,7 @@ impl SystemClipboard {
+         self.copied.borrow().clone()
+     }
+     /// The system clipboard, connected on first use.
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+     fn system(&self) -> RefMut<'_, Option<arboard::Clipboard>> {
+         let mut system = self.system.borrow_mut();
+         if system.is_none() {
+@@ -152,9 +152,9 @@ impl SystemClipboard {
+     }
+     /// `KeyboardHandler.getClipboard`: empty when there is no text.
+     pub fn text(&self) -> String {
+-        #[cfg(target_os = "android")]
++        #[cfg(any(target_os = "android", target_os = "ios"))]
+         return self.copied().unwrap_or_default();
+-        #[cfg(not(target_os = "android"))]
++        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+         {
+             let mut system = self.system();
+             let Some(board) = system.as_mut() else {
+@@ -177,7 +177,7 @@ impl SystemClipboard {
+             return;
+         }
+         *self.copied.borrow_mut() = Some(text.to_owned());
+-        #[cfg(not(target_os = "android"))]
++        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+         {
+             let mut system = self.system();
+             if let Some(board) = system.as_mut()

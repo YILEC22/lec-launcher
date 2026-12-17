@@ -22,10 +22,10 @@ mkdir -p "$out/logs"
 # - horizon-client: --no-default-features turns off audio, controllers and
 #   horizon-extras for the first probe; each gets its own probe later.
 # - horizon-client-lib: --no-default-features for the same reason.
-# Known before running: horizon-client asks wgpu for vulkan+metal
-# unconditionally and gles under cfg(not(target_os = "macos")), so iOS also
-# requests vulkan and gles. Expect the client (and possibly render) rows to
-# fail until those conditions are narrowed in our own port layer.
+# Unpatched baseline measured 10/15 on a real Mac (probe #3); the five
+# failures were clipboard/wayland, keyboard extensions, and wgpu Vulkan.
+# With LEC P1-P3 applied, Linux check (placeholder C compiler) was 15/15;
+# this probe is the real-SDK confirmation.
 probes=(
   "horizon-core|"
   "horizon-simd|"
@@ -65,7 +65,8 @@ printf 'crate\tresult\tseconds\targs\n' > "$out/results.tsv"
   echo "## Engine iOS compile probe"
   echo
   echo "- Upstream: \`$(git -C "$upstream" rev-parse HEAD 2>/dev/null || echo unknown)\`"
-  echo "- Target: \`$target\` (cargo check, --locked; no patches applied)"
+  echo "- Target: \`$target\` (cargo check, --locked)"
+  echo "- Patches: ${PROBE_PATCHES:-none reported}"
   echo
   echo "| crate | result | seconds | extra args |"
   echo "|---|---|---|---|"
