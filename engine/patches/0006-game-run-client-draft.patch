@@ -1,0 +1,67 @@
+diff --git a/crates/horizon-game/src/lib.rs b/crates/horizon-game/src/lib.rs
+index c58f1be..ed24cef 100644
+--- a/crates/horizon-game/src/lib.rs
++++ b/crates/horizon-game/src/lib.rs
+@@ -58,7 +58,62 @@ pub fn main() {
+     let startup = horizon_client::entry::prepare();
+     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+     std::hint::black_box(&horizon_mod_package::holder::CAPABILITY);
++    #[cfg(not(target_os = "ios"))]
+     horizon_mod_host::main_with(Vec::new(), &[], &[], startup);
++    // iOS loads no code mods; the embedded entry is `run_client`.
++    #[cfg(target_os = "ios")]
++    if let Err(error) = horizon_mod_host::start_without_code(startup) {
++        eprintln!("Horizon: {error}");
++        std::process::exit(1);
++    }
++}
++
++/// LEC P4c draft: the embedded (library) entry. The host shell passes
++/// explicit directories; no argv, cwd, environment or executable-relative
++/// state is read, no code mods are loaded, and a failure before the event
++/// loop is returned instead of exiting. Contract: call once, on the main
++/// thread, before any platform event loop exists — on iOS a successful
++/// call enters winit's loop (which owns `UIApplicationMain`) and never
++/// returns, so `Err` only ever means "failed before the loop".
++pub fn run_client(
++    launch: horizon_client::entry::ClientLaunch,
++) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
++    // A full start needs the prepared-resources manifest; refuse before
++    // the loop so the shell can show its own error page. Title-only is
++    // allowed an assets subset without one.
++    if !launch.title_only && !launch.resources.join("horizon-resources.json").is_file() {
++        return Err(format!(
++            "prepared resources manifest missing: {}",
++            launch.resources.join("horizon-resources.json").display()
++        )
++        .into());
++    }
++    give_lec_menu_look();
++    let startup = horizon_client::entry::prepare_client(launch)
++        .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { error.to_string().into() })?;
++    horizon_mod_host::start_without_code(startup)
++}
++
++/// LEC's own minimal menu look (placeholder): the engine's neutral
++/// surfaces with LEC's accent, no bundled fonts yet — overlay text uses
++/// the resource pack's font. Deliberately not the platform theme.
++fn give_lec_menu_look() {
++    use horizon_client::menu_style::{MenuStyle, NEUTRAL, OverlayColours, SettingsColours};
++    horizon_client::menu_style::install(MenuStyle {
++        settings: SettingsColours {
++            accent: 0x2e7d6b,
++            face: 0x2e7d6b,
++            face_hover: 0x37957f,
++            ..NEUTRAL.settings
++        },
++        overlay: OverlayColours {
++            accent: 0x2e7d6b,
++            on_accent: 0xffffff,
++            ..NEUTRAL.overlay
++        },
++        fonts: None,
++        ..NEUTRAL
++    });
+ }
+ 
+ /// Establish the executable main thread stack before initialization.

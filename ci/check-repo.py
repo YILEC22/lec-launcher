@@ -67,8 +67,14 @@ def check_plist() -> None:
         errors.append(f"Info.plist parse failed: {exc}")
         return
     orientations = data.get("UISupportedInterfaceOrientations", [])
-    if any("Portrait" in o for o in orientations) or not orientations:
-        errors.append("Info.plist: LEC is landscape-only")
+    # Launcher portrait-locked, game landscape-locked (2026-12-17):
+    # Info.plist must allow both sides; the locks live in the shell
+    # view controllers and the engine window (patch 0007).
+    needed = {"UIInterfaceOrientationPortrait",
+              "UIInterfaceOrientationLandscapeLeft",
+              "UIInterfaceOrientationLandscapeRight"}
+    if set(orientations) != needed:
+        errors.append("Info.plist: orientations must be portrait + both landscapes")
     print("plist ok: ios/LEC/LEC/Info.plist")
 
 

@@ -1,0 +1,392 @@
+diff --git a/crates/horizon-client/src/entry.rs b/crates/horizon-client/src/entry.rs
+index 5f56d4e..5be5866 100644
+--- a/crates/horizon-client/src/entry.rs
++++ b/crates/horizon-client/src/entry.rs
+@@ -50,6 +50,74 @@ pub fn prepare() -> Startup {
+     }
+ }
+ 
++/// LEC P4 draft: explicit paths for a library (embedded) start. The host
++/// shell owns every directory; nothing is derived from `current_exe`, argv,
++/// cwd or the environment, and failures are returned, never `exit`ed.
++pub struct ClientLaunch {
++    /// Prepared resources root (or, title-only, an assets subset root).
++    pub resources: std::path::PathBuf,
++    /// Writable per-instance game folder (saves, options.txt, caches).
++    pub game_dir: std::path::PathBuf,
++    /// Writable home for logs and crash reports.
++    pub home: std::path::PathBuf,
++    /// Offline player name; `None` keeps the generated/kept name.
++    pub player_name: Option<String>,
++    /// Stop at the interactive title screen (no world resources, no mods).
++    pub title_only: bool,
++}
++
++/// LEC P4 draft: build validated startup state from explicit paths.
++/// Contract: call once, on the main thread, before any platform event loop
++/// exists. On iOS the eventual `start_result` enters winit's loop, which
++/// calls `UIApplicationMain` and never returns; an `Err` therefore only
++/// ever means "failed before the loop".
++pub fn prepare_client(launch: ClientLaunch) -> crate::Result<Startup> {
++    for (name, path) in [
++        ("resources", &launch.resources),
++        ("game_dir", &launch.game_dir),
++        ("home", &launch.home),
++    ] {
++        if !path.is_absolute() {
++            return Err(format!("{name} must be an absolute path: {}", path.display()).into());
++        }
++    }
++    if !launch.resources.is_dir() {
++        return Err(format!(
++            "resources folder does not exist: {}",
++            launch.resources.display()
++        )
++        .into());
++    }
++    let mut rest = vec![Argument::Value(
++        "--resources".into(),
++        launch.resources.to_string_lossy().into_owned(),
++    )];
++    if let Some(name) = &launch.player_name {
++        rest.push(Argument::Value("--name".into(), name.clone()));
++    }
++    let arguments = LaunchArguments {
++        context: horizon_mod_package::selection::ModSelectionContext {
++            game_dir: launch.game_dir.clone(),
++            home: launch.home,
++            dev_mods: Vec::new(),
++        },
++        rest,
++    };
++    // Title-only options are constructed directly; a full library start
++    // still goes through the ordinary validation of the same arguments.
++    let options = if launch.title_only {
++        game::Options::title_only(launch.resources, launch.game_dir, launch.player_name)
++    } else {
++        game::Options::validate(arguments.clone())?
++            .ok_or("library start produced no options")?
++    };
++    Ok(Startup {
++        launch: arguments,
++        options,
++        _capture: None,
++    })
++}
++
+ /// Refuse startup if any merged copy could not be installed, before loading any mod.
+ /// Cells cannot roll back: each copy merges all requesting rows, so stopping the whole
+ /// start is how we ensure none of a refused mod's rows run.
+@@ -92,6 +160,7 @@ pub(crate) fn code_refusal(id: &str) -> Option<String> {
+ }
+ 
+ /// Start the engine with dependency-ordered code supplied by the host.
++/// Desktop wrapper: preserves the historical report-and-exit behaviour.
+ pub fn start<G>(
+     native: horizon_mod_package::runtime::Runtime,
+     load: impl FnOnce(
+@@ -101,6 +170,39 @@ pub fn start<G>(
+     code: CodeRuntime,
+     startup: Startup,
+ ) {
++    if let Err(error) = start_result(native, load, code, startup) {
++        let usage = error.is::<game::UsageError>()
++            || game::dedicated::is_missing_mods_refusal(error.as_ref());
++        // Keep the message on screen when started from Explorer.
++        #[cfg(windows)]
++        if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
++            eprintln!("Press Enter to close.");
++            let _ = std::io::stdin().read_line(&mut String::new());
++        }
++        std::process::exit(if usage {
++            game::exit_code::USAGE
++        } else {
++            game::exit_code::ERROR
++        });
++    }
++    // `/restart`: the world is saved; the supervisor reads this code.
++    if game::exit_code::restart_requested() {
++        std::process::exit(game::exit_code::RESTART);
++    }
++}
++
++/// LEC P4 draft: the start kernel. Same setup as `start`, but a failure
++/// before (or instead of) the event loop is returned to the host shell.
++/// On iOS a successful call never returns (winit owns `UIApplicationMain`).
++pub fn start_result<G>(
++    native: horizon_mod_package::runtime::Runtime,
++    load: impl FnOnce(
++        &horizon_mod_package::runtime::Runtime,
++        &LaunchArguments,
++    ) -> (horizon_mod_package::selection::StartupPackages, G),
++    code: CodeRuntime,
++    startup: Startup,
++) -> crate::Result<()> {
+     // The startup spans count from here, before the allocator, hooks and languages are set up.
+     let started = std::time::Instant::now();
+     let _ = CODE_RUNTIME.set(code);
+@@ -174,7 +276,8 @@ pub fn start<G>(
+     // reporting about the machine (its energy saver, or a CPU held below full speed;
+     // `horizon_system::power`, docs/graphics.md). A dedicated server has no window and no page,
+     // so it doesn't start the thread.
+-    if side == "client" {
++    // iOS has no sysfs power source; the sampler would only spin.
++    if side == "client" && !cfg!(target_os = "ios") {
+         horizon_system::power::start();
+     }
+     // Mods' startup bars and lines (`RegistrationContext::progress`), before they register.
+@@ -261,25 +364,11 @@ pub fn start<G>(
+         if !usage && !is_convert {
+             crash::report_error(&home, side, &*error);
+         }
+-        // Started from Explorer, the console window closes with the game:
+-        // keep the message on screen until it is read.
+-        #[cfg(windows)]
+-        if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+-            eprintln!("Press Enter to close.");
+-            let _ = std::io::stdin().read_line(&mut String::new());
+-        }
+-        std::process::exit(if usage {
+-            game::exit_code::USAGE
+-        } else {
+-            game::exit_code::ERROR
+-        });
++        return Err(error);
+     }
+     horizon_hooks::engine::shutdown();
+     logging::flush();
+-    // `/restart`: the world is saved; the supervisor reads this code as "start the game again".
+-    if game::exit_code::restart_requested() {
+-        std::process::exit(game::exit_code::RESTART);
+-    }
++    Ok(())
+ }
+ 
+ pub(crate) fn install_client_hooks() {
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 6222fcc..4f2c68f 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -12006,6 +12006,7 @@ pub(crate) fn run_with(
+     // requests. Keep the default signal handling for both one-shot commands.
+     if (options.execution_role.is_client()
+         || options.execution_role == execution_role::ExecutionRole::DedicatedServer)
++        && !options.title_only
+         && !options.prepare_caches
+         && options.convert.is_none()
+     {
+@@ -12028,6 +12029,20 @@ pub(crate) fn run_with(
+         horizon_client::spans::record_here(true);
+     }
+     let vanilla_root = options.resources.clone();
++    // LEC P4 draft: title-only start. The interactive title needs only the
++    // menu bundle; everything below that reads core tables or registers
++    // mods (missing-resources gate, `registries.json`, the register chain,
++    // sealing) is skipped, and `run_loading`'s loader stops at `TitleOnly`.
++    // A missing manifest is allowed (an assets subset may not carry one);
++    // a missing folder was already refused by the library entry.
++    if options.title_only {
++        let settings = Settings::load(&Game::options_path());
++        let cache_dir = std::env::current_dir()?.join(".horizon-cache");
++        horizon_client::lan::recipe_snapshot::set_cache_dir(cache_dir.clone());
++        horizon_client::hud::decode_cache::set_cache_dir(&cache_dir);
++        Behaviours::set_cache_dir(cache_dir);
++        return run_loading(options, settings, vanilla_root, None, started);
++    }
+     // Saves from before 1.13 upgrade with vanilla's tables, prepared from the player's jar.
+     horizon_world::datafix::set_resources(
+         &std::path::absolute(&vanilla_root).unwrap_or_else(|_| vanilla_root.clone()),
+diff --git a/crates/horizon-client/src/game/interface/startup_menu.rs b/crates/horizon-client/src/game/interface/startup_menu.rs
+index 7a8d767..e8cd508 100644
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -51,6 +51,8 @@ pub(super) struct StartupMenu {
+     focus_screen: u64,
+     pub pending: Option<PendingWorldEntry>,
+     pub reload_packs: bool,
++    /// LEC P4 draft: title-only start; world/server entry is refused.
++    title_only: bool,
+     /// Browse mods' worker (`mod_browser`).
+     mod_jobs: super::mod_browser::Jobs,
+     perf: horizon_client::telemetry::Session,
+@@ -93,7 +95,9 @@ impl StartupMenu {
+                 })
+         };
+         let mut menu = Self {
+-            pending,
++            // Title-only never queues a world/server entry.
++            pending: if options.title_only { None } else { pending },
++            title_only: options.title_only,
+             ..Default::default()
+         };
+         menu.root = options.resources.clone();
+@@ -247,6 +251,11 @@ impl StartupMenu {
+     }
+ 
+     fn queue_entry(&mut self, action: Action, player_name: String) {
++        // LEC P4 draft: no core resources exist to enter a world with.
++        // The host shell explains what importing tables would unlock.
++        if self.title_only {
++            return;
++        }
+         let entry = match action {
+             Action::Play { folder } => PendingWorldEntry::Local {
+                 folder,
+@@ -446,6 +455,30 @@ pub(super) fn spawn_loader(
+     progress: &Progress,
+ ) -> Result<(Receiver<LoaderMsg>, JoinHandle<()>)> {
+     let (sender, receiver) = std::sync::mpsc::channel();
++    // LEC P4 draft: title-only loads just the menu bundle from the given
++    // root. No pack/mods root resolution (that reads registration tables),
++    // no core tables; `TitleOnly` is the terminal message.
++    if options.title_only {
++        let vanilla_root = vanilla_root.to_path_buf();
++        let handle = horizon_guest_stack::builder()
++            .name("title-loader".into())
++            .spawn(move || {
++                let source =
++                    horizon_assets::resource_source::ResourceSource::directory(vanilla_root.clone());
++                match UiResources::load(&source)
++                    .map(|ui| ui.with_splashes(&source, &vanilla_root, false))
++                {
++                    Ok(gui) => {
++                        let _ = sender.send(LoaderMsg::Ui(gui, vanilla_root));
++                        let _ = sender.send(LoaderMsg::TitleOnly);
++                    }
++                    Err(error) => {
++                        let _ = sender.send(LoaderMsg::Done(Err(error.to_string())));
++                    }
++                }
++            })?;
++        return Ok((receiver, handle));
++    }
+     let settings = settings.clone();
+     let vanilla_root = vanilla_root.to_path_buf();
+     let mut mod_sources = options.mods.clone();
+@@ -502,6 +535,12 @@ impl Loading {
+                         self.delivered = true;
+                         break;
+                     }
++                    Ok(LoaderMsg::TitleOnly) => {
++                        // Terminal: channel closing after this is expected,
++                        // and `loaded` stays `None`, so no handoff happens.
++                        self.delivered = true;
++                        break;
++                    }
+                     Err(TryRecvError::Empty) => break,
+                     Err(TryRecvError::Disconnected) => {
+                         // The loader sends `Done` before it returns: it panicked.
+@@ -1502,6 +1541,11 @@ impl Loading {
+     }
+ 
+     pub(super) fn restart_menu_resources(&mut self) -> Result<()> {
++        // LEC P4 draft: pack reload would start a full core load.
++        if self.menu.title_only {
++            self.menu.reload_packs = false;
++            return Ok(());
++        }
+         if !self.menu.reload_packs || self.loaded.is_none() {
+             return Ok(());
+         }
+diff --git a/crates/horizon-client/src/game/runtime/launch_options.rs b/crates/horizon-client/src/game/runtime/launch_options.rs
+index bdddb72..481d2e8 100644
+--- a/crates/horizon-client/src/game/runtime/launch_options.rs
++++ b/crates/horizon-client/src/game/runtime/launch_options.rs
+@@ -94,6 +94,11 @@ pub(crate) struct Options {
+     pub(super) session_file: Option<String>,
+     /// `--session-stdin`: the session file's JSON comes on standard input instead.
+     pub(super) session_stdin: bool,
++    /// LEC P4 draft: stop at the interactive title screen. The menu bundle
++    /// (GUI atlas, panorama, splashes) loads, but no world/core tables, mods
++    /// registration or handoff to `Game` ever happens. Set only by the
++    /// library entry (`entry::prepare_client`), never by the command line.
++    pub(super) title_only: bool,
+ }
+ 
+ impl Options {
+@@ -102,6 +107,63 @@ impl Options {
+     pub(super) fn is_client_start(&self) -> bool {
+         self.execution_role.is_client() && !self.split_guest
+     }
++    /// LEC P4 draft: options for the library entry's title-only start.
++    /// No process state is read: no `current_exe`, argv, cwd or environment.
++    pub(crate) fn title_only(
++        resources: PathBuf,
++        game_dir: PathBuf,
++        player_name: Option<String>,
++    ) -> Self {
++        Self {
++            resources,
++            distance: 12,
++            distance_override: None,
++            seed: None,
++            developer_single_player: false,
++            creative: false,
++            test_terrain: false,
++            pregen: false,
++            prepare_caches: false,
++            frames: None,
++            paced_by_split: false,
++            split_guest: false,
++            split_in_main_window: false,
++            world_frames: None,
++            screenshot_after: None,
++            timeout: None,
++            report: None,
++            world: None,
++            look: None,
++            time: None,
++            weather: None,
++            dimension: None,
++            no_pause: false,
++            control: None,
++            spikes: None,
++            offscreen: false,
++            headless: false,
++            window_size: [1280, 720],
++            server: None,
++            player_name,
++            dedicated: None,
++            convert: None,
++            transfers: None,
++            benchmark: None,
++            benchmark_set: None,
++            benchmark_profile: false,
++            mods: mods::ModsState {
++                overrides_dir: game_dir.join(horizon_mod_package::mod_list::DIR),
++                ..Default::default()
++            },
++            execution_role: execution_role::ExecutionRole::Client,
++            fullscreen: false,
++            game_dir: Some(game_dir),
++            quick_play: None,
++            session_file: None,
++            session_stdin: false,
++            title_only: true,
++        }
++    }
+     /// The name to join servers with: the one given, else the offline name kept
+     /// next to options.txt (created on first use).
+     pub(super) fn player_name(&self) -> String {
+@@ -257,6 +319,7 @@ impl Options {
+             quick_play: None,
+             session_file: std::env::var("HORIZON_SESSION_FILE").ok(),
+             session_stdin: false,
++            title_only: false,
+         };
+         for argument in rest {
+             match argument {
+diff --git a/crates/horizon-client/src/game/runtime/resource_loader.rs b/crates/horizon-client/src/game/runtime/resource_loader.rs
+index 801fd21..40ce1d7 100644
+--- a/crates/horizon-client/src/game/runtime/resource_loader.rs
++++ b/crates/horizon-client/src/game/runtime/resource_loader.rs
+@@ -190,6 +190,9 @@ pub(super) struct Loaded {
+ pub(super) enum LoaderMsg {
+     Ui(UiResources, PathBuf),
+     Done(std::result::Result<Loaded, String>),
++    /// LEC P4 draft: title-only terminal state. The menu bundle is the whole
++    /// load; no `Done` follows and the title never hands off to `Game`.
++    TitleOnly,
+ }
+ 
+ pub(super) enum PendingWorldEntry {

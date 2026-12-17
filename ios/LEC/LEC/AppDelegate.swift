@@ -1,15 +1,16 @@
 import UIKit
 
-/// LEC app entry point.
+/// Shell-only fallback app delegate.
 ///
-/// Plain UIKit on purpose: the shell must own the window and lifecycle so a
-/// future embedded engine can be handed a surface inside this same process,
-/// and file import goes through the system document picker directly.
-/// (Design note, from another developer's unverified experience: SwiftUI's
-/// file importer was reported to ignore taps on "Open" in a sideloaded app;
-/// the native UIDocumentPickerViewController avoids that path entirely, and
-/// still needs on-device verification.)
-@main
+/// Plan A (docs/TITLE_SCREEN_PLAN.md): Rust/winit owns main and the event
+/// loop, so there is deliberately no @main here. main.swift hands control
+/// to lec_app_main first; this delegate only runs while the engine is not
+/// embedded yet, showing the honest status screen. File import goes
+/// through the system document picker directly. (Design note, from
+/// another developer's unverified experience: SwiftUI's file importer was
+/// reported to ignore taps on "Open" in a sideloaded app; the native
+/// UIDocumentPickerViewController avoids that path entirely, and still
+/// needs on-device verification.)
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
@@ -28,7 +29,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
-        .landscape
+        // Launcher shell is portrait-locked (user requirement
+        // 2026-12-17); the engine window locks landscape itself
+        // via winit ValidOrientations::Landscape (patch 0007).
+        // Info.plist must list both, or iOS would forbid one side.
+        .portrait
     }
 
     // Lifecycle hooks are wired now so the bridge contract

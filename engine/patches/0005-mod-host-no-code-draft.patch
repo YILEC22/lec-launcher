@@ -1,0 +1,157 @@
+diff --git a/crates/horizon-mod-host/Cargo.toml b/crates/horizon-mod-host/Cargo.toml
+index 9cf5fa4..b222317 100644
+--- a/crates/horizon-mod-host/Cargo.toml
++++ b/crates/horizon-mod-host/Cargo.toml
+@@ -23,10 +23,14 @@ horizon-client = { path = "../horizon-client", default-features = false }
+ horizon-chunk-native = { path = "../horizon-chunk-native" }
+ 
+ horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index"] }
+-horizon-mod-wasm = { path = "../horizon-mod-wasm" }
+ mod-api = { package = "horizon-mod-api", path = "../horizon-mod-api" }
+ 
+ log = "0.4"
++
++# LEC P4b: iOS cannot load wasm/native code (no JIT, no dynamic libraries
++# outside the bundle); wasmtime also needs a newer rustc than the pin.
++[target.'cfg(not(target_os = "ios"))'.dependencies]
++horizon-mod-wasm = { path = "../horizon-mod-wasm" }
+ libloading = "0.8"
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+diff --git a/crates/horizon-mod-host/src/lib.rs b/crates/horizon-mod-host/src/lib.rs
+index bda5eb4..cc3cab4 100644
+--- a/crates/horizon-mod-host/src/lib.rs
++++ b/crates/horizon-mod-host/src/lib.rs
+@@ -2,21 +2,32 @@
+ //! The platform prepares the engine, loads mods here, then makes one engine start call.
+ #![deny(unsafe_code)]
+ 
++#[cfg(not(target_os = "ios"))]
+ #[allow(unsafe_code)]
+ mod native_libraries;
++#[cfg(not(target_os = "ios"))]
+ pub use native_libraries::{GAME_BUILD_ID, RUSTC_VERSION, main};
++// LEC P4b: no native libraries on iOS; the build identity still exists.
++#[cfg(target_os = "ios")]
++pub const GAME_BUILD_ID: &str = env!("HORIZON_GAME_BUILD_ID");
++#[cfg(target_os = "ios")]
++pub const RUSTC_VERSION: &str = env!("HORIZON_RUSTC_VERSION");
+ 
+ mod loading;
++pub use loading::{install_host, start_without_code};
++#[cfg(not(target_os = "ios"))]
+ pub use loading::main_with;
+ mod mods_button;
+ 
+ /// Establish main-thread stack capacity before compiler-child handling.
+ pub use horizon_guest_stack::prepare_main as prepare_main_stack;
++#[cfg(not(target_os = "ios"))]
+ pub use horizon_mod_wasm::compile_child;
+ 
+ /// Handles the private compiler invocation before any game startup work.
+ pub fn exit_if_compile_child() {
+     horizon_guest_stack::prepare_main();
++    #[cfg(not(target_os = "ios"))]
+     if let Some(code) = compile_child(std::env::args_os().skip(1)) {
+         std::process::exit(code);
+     }
+diff --git a/crates/horizon-mod-host/src/loading.rs b/crates/horizon-mod-host/src/loading.rs
+index b8cfc70..667fe4b 100644
+--- a/crates/horizon-mod-host/src/loading.rs
++++ b/crates/horizon-mod-host/src/loading.rs
+@@ -1,22 +1,16 @@
+ //! Installed native and wasm code loading.
++#[cfg(not(target_os = "ios"))]
+ use mod_api::__private::game::Fields;
+-/// Load installed native and wasm code, register its dependency-ordered entries,
+-/// and start the engine. Keep the validated startup lease alive for the whole run.
+-pub fn main_with(
+-    mods: Vec<mod_api::ModEntry>,
+-    // Always empty: the injection points were removed (#19576).
+-    _slots: &[crate::SlotListener],
+-    built: &'static [mod_api::__private::native::BuiltMod],
+-    startup: horizon_client::entry::Startup,
+-) {
++
++/// LEC P4b: the host installs that every start needs, code or not.
++/// Failures are returned; the desktop wrapper keeps report-and-exit.
++pub fn install_host() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+     horizon_chunk_native::install();
+     install_native_profile_spans();
+     // Platform instrumentation must precede registration and the first mod guard.
+-    if let Err(error) = mod_api::__private::initialize() {
+-        eprintln!("Horizon: refusing startup because mod instrumentation is unavailable: {error}");
+-        std::process::exit(1);
+-    }
+-    if let Err(error) = horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
++    mod_api::__private::initialize()
++        .map_err(|error| format!("mod instrumentation is unavailable: {error}"))?;
++    horizon_engine_slots::install_platform(horizon_engine_slots::Platform {
+         install_packages: mod_api::__private::install_packages,
+         install_registration_data: mod_api::__private::install_registration_data,
+         install_parts: mod_api::__private::install_parts,
+@@ -29,8 +23,49 @@ pub fn main_with(
+         profiler_trace_set: mod_api::__private::profiler::trace_set,
+         profiler_trace_take: mod_api::__private::profiler::trace_take,
+         profiler_set_turn: mod_api::__private::profiler::set_turn,
+-    }) {
+-        eprintln!("Horizon: {error}");
++    })?;
++    mod_render::render::install();
++    horizon_antidupe::install();
++    // The chat filter's word list, before the engine seals its lists: every executable that
++    // starts the game goes through here, the game binary and the SDK ones alike.
++    horizon_chat_filter::install();
++    crate::mods_button::register();
++    Ok(())
++}
++
++/// LEC P4b: start with no code mods at all (the iOS shape): empty native
++/// inventory, no packages scanned, a code runtime that refuses nothing
++/// because nothing can be installed. Content packages are the caller's
++/// later concern; title-only never reaches them.
++pub fn start_without_code(
++    startup: horizon_client::entry::Startup,
++) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
++    install_host()?;
++    horizon_client::entry::start_result(
++        horizon_mod_package::runtime::Runtime::default(),
++        |_native, _launch| (horizon_mod_package::selection::StartupPackages::read(&[]), ()),
++        horizon_client::entry::CodeRuntime {
++            initialize: |_| {},
++            refusal: |_| None,
++            startup_refused: |_| false,
++        },
++        startup,
++    )
++    .map_err(|error| error.to_string().into())
++}
++
++/// Load installed native and wasm code, register its dependency-ordered entries,
++/// and start the engine. Keep the validated startup lease alive for the whole run.
++#[cfg(not(target_os = "ios"))]
++pub fn main_with(
++    mods: Vec<mod_api::ModEntry>,
++    // Always empty: the injection points were removed (#19576).
++    _slots: &[crate::SlotListener],
++    built: &'static [mod_api::__private::native::BuiltMod],
++    startup: horizon_client::entry::Startup,
++) {
++    if let Err(error) = install_host() {
++        eprintln!("Horizon: refusing startup: {error}");
+         std::process::exit(1);
+     }
+     let exe = std::env::current_exe();
+@@ -47,12 +82,6 @@ pub fn main_with(
+             std::process::exit(1);
+         }
+     };
+-    mod_render::render::install();
+-    horizon_antidupe::install();
+-    // The chat filter's word list, before the engine seals its lists: every executable that
+-    // starts the game goes through here, the game binary and the SDK ones alike.
+-    horizon_chat_filter::install();
+-    crate::mods_button::register();
+     horizon_client::entry::start(
+         native,
+         |native, launch| {

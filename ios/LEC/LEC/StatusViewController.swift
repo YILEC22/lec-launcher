@@ -56,7 +56,8 @@ final class StatusViewController: UIViewController {
         refreshFolderLabel()
     }
 
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
+    // Portrait-locked launcher shell; landscape is for the game only.
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
     override var prefersStatusBarHidden: Bool { true }
 
     @objc private func pickResourcesFolder() {

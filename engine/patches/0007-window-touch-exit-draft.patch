@@ -1,0 +1,217 @@
+diff --git a/crates/horizon-client/src/game/runtime/event_loop.rs b/crates/horizon-client/src/game/runtime/event_loop.rs
+index 0323997..d774693 100644
+--- a/crates/horizon-client/src/game/runtime/event_loop.rs
++++ b/crates/horizon-client/src/game/runtime/event_loop.rs
+@@ -27,8 +27,26 @@ pub(super) trait EventLoopCtl {
+     fn set_control_flow(&self, flow: ControlFlow);
+ }
+ 
++/// LEC P5 (iOS): winit's `ActiveEventLoop::exit` is a no-op on iOS, so
++/// every upstream "end the loop" path would freeze on the last frame.
++/// On iOS an exit request becomes state instead: the app handler polls
++/// `exit_requested()` in `about_to_wait` and transitions to its terminal
++/// (error/quit) state, which the shell presents. Desktop is unchanged.
++#[cfg(target_os = "ios")]
++static EXIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++#[cfg(target_os = "ios")]
++pub(super) fn exit_requested() -> bool {
++    EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst)
++}
++
+ impl EventLoopCtl for ActiveEventLoop {
+     fn exit(&self) {
++        #[cfg(target_os = "ios")]
++        {
++            EXIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
++        }
++        #[cfg(not(target_os = "ios"))]
+         ActiveEventLoop::exit(self);
+     }
+     fn set_control_flow(&self, flow: ControlFlow) {
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index e18e968..a9d0ccf 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -81,6 +81,12 @@ pub(super) struct Loading {
+     pub(super) title_drawn: bool,
+     pub(super) menu: startup_menu::StartupMenu,
+     pub(super) error: Option<Box<dyn std::error::Error>>,
++    /// LEC P5: terminal state reached via an exit request (iOS cannot
++    /// exit the loop). Stops redraw/input; the shell presents the
++    /// error/quit page. Always false on desktop, where exit() works.
++    pub(super) terminal: bool,
++    /// LEC P5: the one touch currently translated to menu mouse input.
++    pub(super) active_touch: Option<u64>,
+ }
+ /// How long the handoff waits for the first title frame before building the
+ /// world renderer anyway (a hidden window may never be asked to redraw).
+@@ -113,6 +119,7 @@ impl Loading {
+         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
+         let fullscreen =
+             self.settings.fullscreen || self.options.as_ref().is_some_and(|o| o.fullscreen);
++        #[cfg(not(target_os = "ios"))]
+         let size = self
+             .options
+             .as_ref()
+@@ -128,12 +135,29 @@ impl Loading {
+         );
+         // `--offscreen` renders into a texture: its window would only show white.
+         let window_step = startup::step("window.create");
+-        let window = match event_loop.create_window(
++        // LEC P5: on iOS the window is the screen. Passing the desktop
++        // 1280x720 logical size makes a surface far larger than an
++        // iPhone landscape screen (~850x390pt) and fullscreen cannot
++        // shrink it back, so iOS passes neither size nor fullscreen.
++        // Orientation (user requirement 2026-12-17): the launcher shell
++        // is portrait-locked, the game is landscape-locked. winit maps
++        // ValidOrientations::Landscape to the view controller's
++        // supportedInterfaceOrientations; Info.plist lists portrait +
++        // both landscapes so neither side is forbidden app-wide.
++        // Rotation on entering the game is unverified on device.
++        #[cfg(target_os = "ios")]
++        let attributes = {
++            use winit::platform::ios::{ValidOrientations, WindowAttributesExtIOS};
+             attributes
+-                .with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
+-                .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
+-                .with_visible(!self.options.as_ref().is_some_and(|o| o.offscreen)),
+-        ) {
++                .with_valid_orientations(ValidOrientations::Landscape)
++                .with_visible(!self.options.as_ref().is_some_and(|o| o.offscreen))
++        };
++        #[cfg(not(target_os = "ios"))]
++        let attributes = attributes
++            .with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
++            .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
++            .with_visible(!self.options.as_ref().is_some_and(|o| o.offscreen));
++        let window = match event_loop.create_window(attributes) {
+             Ok(w) => Arc::new(w),
+             Err(e) => {
+                 self.error = Some(e.into());
+@@ -214,6 +238,49 @@ impl Loading {
+         if self.window.as_ref().is_none_or(|w| w.id() != id) {
+             return;
+         }
++        if self.terminal {
++            return;
++        }
++        // LEC P5: minimal touch -> menu mouse translation. Upstream has
++        // no Touch handling, so the title would be visible but not
++        // tappable. One touch at a time: Started/Moved move the menu
++        // cursor, Started presses Left, Ended/Cancelled releases it.
++        // This is menu semantics only; in-game touch is LEC's own layer
++        // and must not hang off the mouse-look chain.
++        if let WindowEvent::Touch(touch) = event {
++            use winit::event::TouchPhase;
++            let moved = WindowEvent::CursorMoved {
++                device_id: touch.device_id,
++                position: touch.location,
++            };
++            let button = |state| WindowEvent::MouseInput {
++                device_id: touch.device_id,
++                state,
++                button: MouseButton::Left,
++            };
++            let events: &[WindowEvent] = match touch.phase {
++                TouchPhase::Started if self.active_touch.is_none() => {
++                    self.active_touch = Some(touch.id);
++                    &[moved, button(ElementState::Pressed)]
++                }
++                TouchPhase::Moved if self.active_touch == Some(touch.id) => &[moved],
++                TouchPhase::Ended | TouchPhase::Cancelled
++                    if self.active_touch == Some(touch.id) =>
++                {
++                    self.active_touch = None;
++                    &[moved, button(ElementState::Released)]
++                }
++                _ => &[],
++            };
++            for event in events.iter().cloned() {
++                if let Err(error) = self.menu_event(event_loop, event) {
++                    self.error = Some(error);
++                    event_loop.exit();
++                    return;
++                }
++            }
++            return;
++        }
+         follow_keymap(&mut event);
+         if let Err(error) = self.menu_event(event_loop, event) {
+             self.error = Some(error);
+@@ -271,6 +338,22 @@ impl Loading {
+         self.ui_at = Some(Instant::now());
+     }
+     pub(super) fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
++        // LEC P5: on iOS exit() only records the request; turn it into
++        // the terminal state here instead of freezing on the last frame
++        // while still polling. The shell error page is presented via the
++        // bridge callback once the engine is linked into the app.
++        #[cfg(target_os = "ios")]
++        if !self.terminal && super::event_loop::exit_requested() {
++            self.terminal = true;
++            log::warn!(
++                "Horizon: terminal state (error: {:?}); shell presents the end page",
++                self.error.as_ref().map(|e| e.to_string())
++            );
++        }
++        if self.terminal {
++            event_loop.set_control_flow(ControlFlow::Wait);
++            return;
++        }
+         // The loop may run once more after exit(): keep the first error, the
+         // one that ended loading.
+         if self.error.is_some() {
+diff --git a/crates/horizon-client/src/game/runtime/resource_loader.rs b/crates/horizon-client/src/game/runtime/resource_loader.rs
+index 40ce1d7..442bd74 100644
+--- a/crates/horizon-client/src/game/runtime/resource_loader.rs
++++ b/crates/horizon-client/src/game/runtime/resource_loader.rs
+@@ -308,6 +308,8 @@ pub(super) fn run_loading(
+         title_drawn: false,
+         menu,
+         error: None,
++        terminal: false,
++        active_touch: None,
+     };
+     let mut app = App::Loading(Box::new(loading));
+     let result = EventLoop::new()?.run_app(&mut app);
+diff --git a/crates/horizon-client/src/game/runtime/window_handler.rs b/crates/horizon-client/src/game/runtime/window_handler.rs
+index ffb6402..c59d82e 100644
+--- a/crates/horizon-client/src/game/runtime/window_handler.rs
++++ b/crates/horizon-client/src/game/runtime/window_handler.rs
+@@ -617,6 +617,7 @@ impl ApplicationHandler for Game<'_> {
+         debug_keys::warm_debug_cpu();
+         // The Window constructor: created fullscreen when options.txt or --fullscreen says so.
+         let fullscreen = self.settings.fullscreen || self.options.fullscreen;
++        #[cfg(not(target_os = "ios"))]
+         let size = self.options.window_size.map(f64::from);
+         self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
+         let attributes =
+@@ -633,13 +634,22 @@ impl ApplicationHandler for Game<'_> {
+         self.unclaimed_window = agent_started && !self.options.offscreen;
+         // `--offscreen` renders into a texture: its window would only show white.
+         let window_step = startup::step("window.create");
+-        let window = match event_loop.create_window(
++        // LEC P5: iOS window is the screen and landscape-locked (the
++        // launcher shell is portrait); see loading_screen::resumed.
++        #[cfg(target_os = "ios")]
++        let attributes = {
++            use winit::platform::ios::{ValidOrientations, WindowAttributesExtIOS};
+             attributes
+-                .with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
+-                .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
++                .with_valid_orientations(ValidOrientations::Landscape)
+                 .with_visible(!self.options.offscreen)
+-                .with_active(!agent_started),
+-        ) {
++        };
++        #[cfg(not(target_os = "ios"))]
++        let attributes = attributes
++            .with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
++            .with_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)))
++            .with_visible(!self.options.offscreen)
++            .with_active(!agent_started);
++        let window = match event_loop.create_window(attributes) {
+             Ok(w) => Arc::new(w),
+             Err(e) => {
+                 self.error = Some(e.to_string().into());

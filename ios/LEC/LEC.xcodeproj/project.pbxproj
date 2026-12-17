@@ -9,12 +9,17 @@
 /* Begin PBXBuildFile section */
 		E2A6C5F66F5C228B5CD9B735 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CFA2EE9F5BEA2609F2EABF3 /* AppDelegate.swift */; };
 		E4531D23F3686DB60C50B5C9 /* StatusViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 570CB174022DF80425A04F3D /* StatusViewController.swift */; };
+		A1B2C3D42E5F60718293A4B5 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E52F60718293A4B5C6 /* main.swift */; };
+		C3D4E5F630718293A4B5C6D7 /* ShellCallbacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F607318293A4B5C6D7E8 /* ShellCallbacks.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		8CE4471275935341EF4EC1C4 /* LEC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LEC.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9CFA2EE9F5BEA2609F2EABF3 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		570CB174022DF80425A04F3D /* StatusViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusViewController.swift; sourceTree = "<group>"; };
+		B2C3D4E52F60718293A4B5C6 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		D4E5F607318293A4B5C6D7E8 /* ShellCallbacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellCallbacks.swift; sourceTree = "<group>"; };
+		E5F60718418293A4B5C6D7E8 /* LEC-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "LEC-Bridging-Header.h"; sourceTree = "<group>"; };
 		342404D6430163A05DC1040E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -42,7 +47,13 @@
 			children = (
 				9CFA2EE9F5BEA2609F2EABF3 /* AppDelegate.swift */,
 				570CB174022DF80425A04F3D /* StatusViewController.swift */,
-				342404D6430163A05DC1040E /* Info.plist */,
+				B2C3D4E52F60718293A4B5C6 /* main.swift */,
+				D4E5F607318293A4B5C6D7E8 /* ShellCallbacks.swift */,
+				E5F60718418293A4B5C6D7E8 /* LEC-Bridging-Header.h */,
+				B2C3D4E52F60718293A4B5C6 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		D4E5F607318293A4B5C6D7E8 /* ShellCallbacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellCallbacks.swift; sourceTree = "<group>"; };
+		E5F60718418293A4B5C6D7E8 /* LEC-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "LEC-Bridging-Header.h"; sourceTree = "<group>"; };
+		342404D6430163A05DC1040E /* Info.plist */,
 			);
 			path = LEC;
 			sourceTree = "<group>";
@@ -125,6 +136,8 @@
 			files = (
 				E2A6C5F66F5C228B5CD9B735 /* AppDelegate.swift in Sources */,
 				E4531D23F3686DB60C50B5C9 /* StatusViewController.swift in Sources */,
+				A1B2C3D42E5F60718293A4B5 /* main.swift in Sources */,
+				C3D4E5F630718293A4B5C6D7 /* ShellCallbacks.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -176,6 +189,8 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../crates/lec-bridge/include";
+				SWIFT_OBJC_BRIDGING_HEADER = "LEC/LEC-Bridging-Header.h";
 				INFOPLIST_FILE = LEC/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -198,6 +213,8 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../crates/lec-bridge/include";
+				SWIFT_OBJC_BRIDGING_HEADER = "LEC/LEC-Bridging-Header.h";
 				INFOPLIST_FILE = LEC/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (

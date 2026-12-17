@@ -35,3 +35,41 @@ git apply 0003-wgpu-apple-metal-only.patch
 wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一节——
 本机 Linux 无 Apple SDK，C 库（mimalloc、ring 等）没有被真编译，链接与
 运行完全未验证。
+
+## 草案（未验证）
+
+- **0004 entry/title-only（草案）**：P4a 库入口（`ClientLaunch` /
+  `prepare_client` / `start_result`，错误返回不 exit）+ title-only 分叉
+  （跳过 manifest/mods 注册链，loader 只载菜单包并以 `LoaderMsg::TitleOnly`
+  为终态，菜单拒绝进世界/重载资源包）。2026-12-17 本机
+  `cargo check -p horizon-client --no-default-features --features
+  system-allocator --target aarch64-apple-ios` 通过（占位 C 口径）；
+  已验证能与 0001–0003 一起干净应用到基线。**未链接、未运行、未上真机**。
+- **0005 mod-host 无 code 启动（草案，P4b）**：安装部分抽
+  `install_host() -> Result`（桌面 `main_with` 保持报告+退出）；
+  `start_without_code` 空 Runtime + no-op CodeRuntime 调 `start_result`；
+  iOS 不编 horizon-mod-wasm（wasmtime）与 libloading/native_libraries
+  （动态加载），`main_with`/`compile_child` 仅非 iOS。iOS check 通过
+  （占位 C 口径，`--no-default-features --features system-allocator`）。
+- **0006 game run_client（草案，P4c）**：horizon-game 对外
+  `run_client(ClientLaunch) -> Result`：完整模式先校验
+  `horizon-resources.json` manifest（title-only 放行资产子集）→ LEC
+  自备最小菜单 style 占位（中性面 + LEC 强调色、无自带字体，不用平台
+  theme）→ `prepare_client` → `start_without_code`。iOS check 通过
+  （同口径）。0001–0006 已验证一起干净应用到基线（21 文件）。
+  **未链接、未运行、未上真机**；还差 P5 窗口清单与外壳入口改造，
+  见 docs/TITLE_SCREEN_PLAN.md。
+- **0007 window/touch/exit（草案，P5）**：iOS 建窗不传桌面
+  1280×720 logical 尺寸与 fullscreen（窗口即屏幕，loading 与 game
+  两处 resumed）；`EventLoopCtl::exit` 在 iOS 改为记录请求，
+  `Loading::about_to_wait` 转 terminal 状态（停 redraw/输入、Wait，
+  不再冻帧轮询；错误页经桥接回调呈现待引擎链入 App）；引擎窗口横屏锁（`with_valid_orientations(Landscape)`，
+  loading 与 game 两处；启动器外壳竖屏锁在 ios/ 侧，Info.plist
+  两侧都列）与标题菜单最小触控翻译（单指 Touch → CursorMoved + Left 按下/释放，只进
+  菜单鼠标语义，不挂游戏内视角链）。2026-12-17 本机
+  `cargo check -p horizon-client --no-default-features --features
+  system-allocator --target aarch64-apple-ios` 通过（占位 C 口径，
+  无警告）；0001–0007 已验证一起干净应用到基线。
+  **未链接、未运行、未上真机**；生命周期（suspended/后台存档/
+  memory_warning）、redraw 节拍、Game 侧 exit 终态与游戏内触控
+  仍未做，见 docs/TITLE_SCREEN_PLAN.md。
