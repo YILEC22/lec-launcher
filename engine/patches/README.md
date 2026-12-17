@@ -73,3 +73,9 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   **未链接、未运行、未上真机**；生命周期（suspended/后台存档/
   memory_warning）、redraw 节拍、Game 侧 exit 终态与游戏内触控
   仍未做，见 docs/TITLE_SCREEN_PLAN.md。
+- **0008 renderer future boxed**：`loading_renderer`/`build_renderer`
+  的 `Renderer::new` future 用 `Box::pin` 放堆上。2026-12-17 真机首启
+  实测主线程栈溢出（EXC_BAD_ACCESS Stack Guard，崩在
+  loading_renderer，约 0.3 秒、零帧）；主修在 lec-bridge 自写
+  aarch64 大栈切换（mmap 256 MiB、同主线程切 sp 进引擎），本补丁是
+  双保险，减小 renderer 构造的栈占用。

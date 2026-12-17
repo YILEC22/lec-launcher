@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the iOS app with the Horizon engine core really linked in.
 #
-# Shape: prepare pinned upstream + LEC patches 0001-0007
+# Shape: prepare pinned upstream + LEC patches 0001-0008
 # (ci/prepare-upstream.sh), cargo-build lec-bridge with the `engine`
 # feature for aarch64-apple-ios (release; audio/controllers/extras off,
 # system allocator — see crates/lec-bridge/Cargo.toml), then xcodebuild

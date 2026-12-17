@@ -1,0 +1,44 @@
+diff --git a/crates/horizon-client/src/game/runtime/loading_window.rs b/crates/horizon-client/src/game/runtime/loading_window.rs
+index a275b02..eaabef7 100644
+--- a/crates/horizon-client/src/game/runtime/loading_window.rs
++++ b/crates/horizon-client/src/game/runtime/loading_window.rs
+@@ -53,7 +53,9 @@ pub(super) fn build_renderer(
+     // Made here when the worker did not: the renderer's own fallback has no LabPBR maps.
+     let prepared = Some(prepared.unwrap_or_else(|| prepare_renderer_textures(pack)));
+     let atlas_pixels = atlas.pixels();
+-    let mut renderer = pollster::block_on(Renderer::new(
++    // LEC: Box the future — Renderer::new's state is huge and the
++    // iOS main-thread stack is ~1 MiB (device stack-overflow crash).
++    let mut renderer = pollster::block_on(Box::pin(Renderer::new(
+         window,
+         offscreen,
+         &assets.pixels.get(),
+@@ -79,7 +81,7 @@ pub(super) fn build_renderer(
+         settings,
+         shader_pack.frame(),
+         display,
+-    ))?;
++    )))?;
+     let (prepared_vertices, prepared_ranges) =
+         native_block_entity_draw::StandaloneGeometry::new(pack, gui).prepared_upload();
+     renderer.install_prepared_models(
+@@ -178,7 +180,9 @@ pub(super) fn loading_renderer(
+     if let Some(atlas) = atlas {
+         atlas.font.reset_cache();
+     }
+-    let mut renderer = pollster::block_on(Renderer::new(
++    // LEC: Box the future — Renderer::new's state is huge and the
++    // iOS main-thread stack is ~1 MiB (device stack-overflow crash).
++    let mut renderer = pollster::block_on(Box::pin(Renderer::new(
+         window,
+         offscreen,
+         &[255, 255, 255, 255],
+@@ -208,7 +212,7 @@ pub(super) fn loading_renderer(
+             ..Default::default()
+         },
+         previous.map(|r| r.display_reading()).unwrap_or_default(),
+-    ))?;
++    )))?;
+     if let Some(atlas) = atlas {
+         renderer.hud.sprite_animations = atlas
+             .sprite_animations

@@ -306,20 +306,199 @@ fn run_embedded_engine(
     if let Ok(mut bridge) = BRIDGE.lock() {
         bridge.state = app_state::ENGINE;
     }
-    // Main-thread stack: the desktop entry switches to a ~136 MiB guest
-    // stack; iOS has no such branch and the library entry deliberately
-    // does not call prepare_main (no code mods, no guest). Engine
-    // recursion depth on the iOS main thread is a device measurement
-    // still to make, not an assumption baked in here.
-    match horizon_game::run_client(horizon_client::entry::ClientLaunch {
+    let home = PathBuf::from(home_dir);
+    boot_log::install(&home);
+    boot_log::line("lec_app_main: entering engine on big stack");
+    // Main-thread stack: device-measured 2026-12-17 — first launch died
+    // with EXC_BAD_ACCESS (Stack Guard) on the main thread inside
+    // loading_renderer, ~0.3s in, before any frame. The desktop entry
+    // runs on a ~136 MiB guest stack; the iOS main thread gets ~1 MiB
+    // and nothing enlarges it. So LEC switches this same main thread
+    // (UIKit/winit still see the main thread) onto an mmap'd stack
+    // before entering the engine, mirroring the shape of upstream's
+    // x86_64-only stack switch with LEC's own aarch64 code.
+    let launch = horizon_client::entry::ClientLaunch {
         resources,
         game_dir,
-        home: PathBuf::from(home_dir),
+        home,
         player_name: None,
         title_only,
-    }) {
-        Ok(()) => status::OK,
-        Err(error) => fail_before_loop(&format!("engine failed before the event loop: {error}")),
+    };
+    match big_stack::run(move || horizon_game::run_client(launch)) {
+        Ok(Ok(())) => status::OK,
+        Ok(Err(error)) => {
+            boot_log::line(&format!("run_client failed before loop: {error}"));
+            fail_before_loop(&format!("engine failed before the event loop: {error}"))
+        }
+        Err(error) => {
+            boot_log::line(&format!("big stack unavailable: {error}"));
+            fail_before_loop(&format!("could not allocate engine stack: {error}"))
+        }
+    }
+}
+
+/// Boot log + panic hook: appends stage lines to
+/// `<home>/lec-boot.log` (Documents/home on device, exportable via the
+/// Files app) so a first-launch death leaves evidence. Best-effort:
+/// logging must never take the app down with it.
+#[cfg(feature = "engine")]
+mod boot_log {
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::OnceLock;
+
+    static LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+    pub fn install(home: &std::path::Path) {
+        let _ = std::fs::create_dir_all(home);
+        let _ = LOG_PATH.set(home.join("lec-boot.log"));
+        line("boot log installed");
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            line(&format!("panic: {info}"));
+            previous(info);
+        }));
+    }
+
+    pub fn line(message: &str) {
+        let Some(path) = LOG_PATH.get() else { return };
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(file, "{message}");
+            let _ = file.flush();
+        }
+    }
+}
+
+/// Run a closure on this same thread switched onto a large mmap'd
+/// stack (aarch64 iOS). Falls back to running inline elsewhere.
+#[cfg(feature = "engine")]
+mod big_stack {
+    /// Virtual reservation; pages commit on touch. Desktop uses
+    /// ~136 MiB guest + headroom; 256 MiB covers renderer construction
+    /// plus later title/game depth with margin.
+    #[cfg(all(target_os = "ios", target_arch = "aarch64"))]
+    const STACK_BYTES: usize = 256 * 1024 * 1024;
+
+    pub fn run<R>(body: impl FnOnce() -> R) -> std::io::Result<R> {
+        #[cfg(all(target_os = "ios", target_arch = "aarch64"))]
+        {
+            imp::run(body)
+        }
+        #[cfg(not(all(target_os = "ios", target_arch = "aarch64")))]
+        {
+            Ok(body())
+        }
+    }
+
+    #[cfg(all(target_os = "ios", target_arch = "aarch64"))]
+    mod imp {
+        use super::STACK_BYTES;
+        use std::ffi::c_void;
+
+        const GUARD: usize = 64 * 1024;
+        const PROT_NONE: i32 = 0;
+        const PROT_READ: i32 = 1;
+        const PROT_WRITE: i32 = 2;
+        const MAP_PRIVATE: i32 = 0x0002;
+        const MAP_ANONYMOUS: i32 = 0x1000; // Darwin value.
+
+        unsafe extern "C" {
+            fn mmap(
+                addr: *mut c_void,
+                len: usize,
+                prot: i32,
+                flags: i32,
+                fd: i32,
+                offset: i64,
+            ) -> *mut c_void;
+            fn mprotect(addr: *mut c_void, len: usize, prot: i32) -> i32;
+            fn munmap(addr: *mut c_void, len: usize) -> i32;
+            /// LEC assembly below: switch sp to `top`, call
+            /// `enter(run)`, restore sp. `enter` must not unwind.
+            fn lec_call_on_stack(top: usize, run: *mut c_void, enter: extern "C" fn(*mut c_void));
+        }
+
+        // aarch64 stack switch. x19 (callee-saved) holds the old sp
+        // across the call; x29/x30 and x19/x20 are saved on the old
+        // stack first. The new stack top is 16-byte aligned by the
+        // caller, with headroom left below it.
+        std::arch::global_asm!(
+            ".globl _lec_call_on_stack",
+            ".p2align 2",
+            "_lec_call_on_stack:",
+            "stp x29, x30, [sp, #-32]!",
+            "stp x19, x20, [sp, #16]",
+            "mov x19, sp",
+            "mov sp, x0",
+            "mov x29, xzr",
+            "mov x0, x1",
+            "blr x2",
+            "mov sp, x19",
+            "ldp x19, x20, [sp, #16]",
+            "ldp x29, x30, [sp], #32",
+            "ret",
+        );
+
+        pub fn run<R>(body: impl FnOnce() -> R) -> std::io::Result<R> {
+            let length = GUARD + STACK_BYTES;
+            // SAFETY: fresh private anonymous mapping, owned here.
+            let base = unsafe {
+                mmap(
+                    std::ptr::null_mut(),
+                    length,
+                    PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            if base.is_null() || base as isize == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // Guard page at the bottom: overflow faults instead of
+            // silently corrupting whatever sits below.
+            // SAFETY: first GUARD bytes of the mapping just made.
+            if unsafe { mprotect(base, GUARD, PROT_NONE) } != 0 {
+                let error = std::io::Error::last_os_error();
+                // SAFETY: mapping owned here, nothing runs on it.
+                unsafe { munmap(base, length) };
+                return Err(error);
+            }
+            // Top of stack, 16-byte aligned, 256 bytes of headroom.
+            let top = (base as usize + length - 256) & !15;
+            let mut body = Some(body);
+            let mut outcome: Option<std::thread::Result<R>> = None;
+            {
+                let mut once = || {
+                    let body = body.take().expect("big-stack body runs once");
+                    outcome = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)));
+                };
+                let mut run: &mut dyn FnMut() = &mut once;
+                extern "C" fn enter(run: *mut c_void) {
+                    // SAFETY: lec_call_on_stack passes its live `run`;
+                    // `once` never unwinds (catch_unwind inside).
+                    let run = unsafe { &mut *run.cast::<&mut dyn FnMut()>() };
+                    run();
+                }
+                // SAFETY: top is the aligned end of writable memory
+                // that outlives the call; enter does not unwind.
+                unsafe {
+                    lec_call_on_stack(top, std::ptr::from_mut(&mut run).cast::<c_void>(), enter);
+                }
+            }
+            // SAFETY: body finished; nothing runs on the mapping.
+            // (On success the engine never returns, so this only runs
+            // for a pre-loop failure or panic.)
+            unsafe { munmap(base, length) };
+            match outcome.expect("big-stack body ran") {
+                Ok(value) => Ok(value),
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        }
     }
 }
 
