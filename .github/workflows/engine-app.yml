@@ -93,13 +93,16 @@ jobs:
         with:
           path: target
           key: engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/build-engine-app.sh') }}
+          # Third restore key is a one-time bridge from the old
+          # combined cache key, so the first run under this scheme
+          # reuses compiled registry dependencies instead of going
+          # fully cold. It carries no source stamp, so Horizon
+          # crates still rebuild that once. (This comment must stay
+          # outside the restore-keys block scalar: lines inside it
+          # are literal key values, commas included.)
           restore-keys: |
             engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-
             engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-
-            # One-time bridge from the old combined cache key, so the
-            # first run under this scheme reuses compiled registry
-            # dependencies instead of going fully cold. It carries no
-            # source stamp, so Horizon crates still rebuild that once.
             engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-
 
       - name: Cache status
