@@ -1,20 +1,26 @@
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// LEC launcher shell: portrait, deep black + wine red + gold,
-/// matching the logo. Self-written product surface (no other
-/// launcher's layout): five pages — 主页 / 账号 / 版本 / 世界 /
-/// 设置 (日志与关于在设置页内).
+/// LEC launcher shell: SwiftUI, portrait, deep black + wine red +
+/// gold, matching the logo. Self-written product surface: five
+/// pages — 主页 / 账号 / 版本 / 世界 / 设置 (日志与关于在设置页内).
 ///
-/// Plan A: winit owns main and the event loop, so in an engine build
-/// this shell is presented modally inside that same run loop (bridge
-/// callback from the engine's first `resumed`), over the landscape
-/// engine window. "进入游戏" dismisses it and reveals the engine.
-/// In the shell-only fallback it is the root page and entering
-/// reports honestly that no engine is embedded. Features that are
-/// not wired to the engine yet say so on their page instead of
-/// pretending.
+/// Plan A is unchanged: winit owns main and the event loop, so in an
+/// engine build this shell is presented modally inside that same run
+/// loop (bridge callback from the engine's first `resumed`), over the
+/// landscape engine window. `LauncherViewController` remains the
+/// UIKit host the bridge/AppDelegate present; only its content is
+/// SwiftUI now. "进入游戏" dismisses it and reveals the engine. In
+/// the shell-only fallback it is the root page and entering reports
+/// honestly that no engine is embedded.
+///
+/// File picking deliberately does NOT use SwiftUI's file importer
+/// (reported dead on "Open" in sideloaded apps): every picker below
+/// is the system-native UIDocumentPickerViewController bridged into
+/// SwiftUI, same as before the migration.
 
+/// UIKit colours, still used by the in-game touch overlay.
 enum LECTheme {
     static let wine = UIColor(red: 0.29, green: 0.05, blue: 0.09, alpha: 1)
     static let gold = UIColor(red: 0.79, green: 0.64, blue: 0.15, alpha: 1)
@@ -22,142 +28,208 @@ enum LECTheme {
     static let card = UIColor(red: 0.10, green: 0.07, blue: 0.09, alpha: 1)
     static let text = UIColor.white
     static let secondary = UIColor(white: 0.78, alpha: 1)
+}
 
-    static func label(
-        _ text: String, size: CGFloat = 15,
-        weight: UIFont.Weight = .regular, color: UIColor = text
-    ) -> UILabel {
-        let label = UILabel()
-        label.text = text
-        label.font = .systemFont(ofSize: size, weight: weight)
-        label.textColor = color
-        label.numberOfLines = 0
-        return label
-    }
+/// SwiftUI house style: deep black, wine red, gold hairlines.
+enum LECStyle {
+    static let wine = Color(red: 0.29, green: 0.05, blue: 0.09)
+    static let gold = Color(red: 0.79, green: 0.64, blue: 0.15)
+    static let background = Color(red: 0.04, green: 0.03, blue: 0.04)
+    static let card = Color(red: 0.10, green: 0.07, blue: 0.09)
+    static let secondary = Color(white: 0.78)
+    static let danger = Color(red: 0.95, green: 0.55, blue: 0.45)
+}
 
-    static func button(
-        _ title: String, filled: Bool = false
-    ) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setTitle(title, for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        button.setTitleColor(filled ? .white : gold, for: .normal)
-        button.backgroundColor = filled ? wine : .clear
-        button.layer.borderColor = gold.cgColor
-        button.layer.borderWidth = 1
-        button.layer.cornerRadius = 14
-        button.heightAnchor.constraint(equalToConstant: 50).isActive = true
-        return button
-    }
-
-    /// Wine-wash + gold-hairline backdrop shared by every page.
-    static func installBackdrop(in view: UIView) {
-        view.backgroundColor = background
-        let wash = UIView()
-        wash.backgroundColor = wine.withAlphaComponent(0.45)
-        wash.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(wash)
-        let hairline = UIView()
-        hairline.backgroundColor = gold
-        hairline.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(hairline)
-        NSLayoutConstraint.activate([
-            wash.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            wash.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            wash.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            wash.heightAnchor.constraint(
-                equalTo: view.heightAnchor, multiplier: 0.30),
-            hairline.leadingAnchor.constraint(
-                equalTo: view.leadingAnchor, constant: 28),
-            hairline.trailingAnchor.constraint(
-                equalTo: view.trailingAnchor, constant: -28),
-            hairline.bottomAnchor.constraint(equalTo: wash.topAnchor),
-            hairline.heightAnchor.constraint(equalToConstant: 1),
-        ])
+/// Wine-wash + gold-hairline backdrop shared by every page.
+struct LECBackdrop: View {
+    var body: some View {
+        ZStack {
+            LECStyle.background
+            VStack(spacing: 0) {
+                Spacer()
+                Rectangle().fill(LECStyle.gold).frame(height: 1)
+                    .padding(.horizontal, 28)
+                Rectangle().fill(LECStyle.wine.opacity(0.45))
+                    .frame(height: 220)
+            }
+        }
+        .ignoresSafeArea()
     }
 }
 
-/// One launcher page: scrollable vertical stack of cards.
-class LauncherPageViewController: UIViewController {
-    let stack = UIStackView()
+/// One titled card in the house style.
+struct LECCard<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
 
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        .portrait
-    }
-    override var prefersStatusBarHidden: Bool { true }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        LECTheme.installBackdrop(in: view)
-        let scroll = UIScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scroll)
-        stack.axis = .vertical
-        stack.spacing = 14
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(stack)
-        NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stack.topAnchor.constraint(
-                equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(
-                equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-            stack.leadingAnchor.constraint(
-                equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(
-                equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -24),
-        ])
-    }
-
-    @discardableResult
-    func addCard(title: String) -> UIStackView {
-        let card = UIView()
-        card.backgroundColor = LECTheme.card.withAlphaComponent(0.92)
-        card.layer.cornerRadius = 16
-        card.layer.borderColor = LECTheme.gold.withAlphaComponent(0.45).cgColor
-        card.layer.borderWidth = 1
-        let inner = UIStackView()
-        inner.axis = .vertical
-        inner.spacing = 10
-        inner.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(inner)
-        NSLayoutConstraint.activate([
-            inner.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
-            inner.bottomAnchor.constraint(
-                equalTo: card.bottomAnchor, constant: -16),
-            inner.leadingAnchor.constraint(
-                equalTo: card.leadingAnchor, constant: 16),
-            inner.trailingAnchor.constraint(
-                equalTo: card.trailingAnchor, constant: -16),
-        ])
-        inner.addArrangedSubview(
-            LECTheme.label(title, size: 17, weight: .bold, color: LECTheme.gold))
-        stack.addArrangedSubview(card)
-        return inner
-    }
-
-    func showMessage(_ title: String, _ message: String) {
-        let alert = UIAlertController(
-            title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "好", style: .default))
-        present(alert, animated: true)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(LECStyle.gold)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(LECStyle.card.opacity(0.92))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(LECStyle.gold.opacity(0.45), lineWidth: 1))
     }
 }
 
-final class LauncherViewController: UIViewController {
-    private let onEnter: (() -> Void)?
-    private var pages: [LauncherPageViewController] = []
-    private var tabButtons: [UIButton] = []
-    private let contentView = UIView()
-    private var currentIndex = -1
+/// Scrollable page scaffold.
+struct LECPage<Content: View>: View {
+    @ViewBuilder var content: Content
 
+    var body: some View {
+        ZStack {
+            LECBackdrop()
+            ScrollView {
+                VStack(spacing: 14) { content }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 20)
+                    .padding(.bottom, 24)
+            }
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+/// Gold-outline / wine-filled action button.
+struct LECButton: View {
+    let title: String
+    var filled = false
+    var fontSize: CGFloat = 16
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: fontSize, weight: .semibold))
+                .foregroundStyle(filled ? .white : LECStyle.gold)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(filled ? LECStyle.wine : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(LECStyle.gold, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Secondary explanatory text.
+struct LECNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(LECStyle.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Simple one-button alert payload.
+struct LECAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+}
+
+extension View {
+    func lecAlert(_ alert: Binding<LECAlert?>) -> some View {
+        self.alert(item: alert) { item in
+            Alert(
+                title: Text(item.title), message: Text(item.message),
+                dismissButton: .default(Text("好")))
+        }
+    }
+}
+
+/// System-native document picker bridged into SwiftUI. This is the
+/// only picker the launcher uses (no SwiftUI file importer).
+struct NativeDocumentPicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    let onPick: (URL) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context)
+        -> UIDocumentPickerViewController
+    {
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: types)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = false
+        return picker
+    }
+
+    func updateUIViewController(
+        _ controller: UIDocumentPickerViewController, context: Context
+    ) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        private let parent: NativeDocumentPicker
+        init(_ parent: NativeDocumentPicker) { self.parent = parent }
+
+        func documentPicker(
+            _ controller: UIDocumentPickerViewController,
+            didPickDocumentsAt urls: [URL]
+        ) {
+            if let url = urls.first {
+                parent.onPick(url)
+            } else {
+                parent.onCancel()
+            }
+        }
+
+        func documentPickerWasCancelled(
+            _ controller: UIDocumentPickerViewController
+        ) {
+            parent.onCancel()
+        }
+    }
+}
+
+/// System share sheet bridged into SwiftUI (log export).
+struct NativeShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context)
+        -> UIActivityViewController
+    {
+        UIActivityViewController(
+            activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(
+        _ controller: UIActivityViewController, context: Context
+    ) {}
+}
+
+/// Logo from the bundle PNG (not an asset-catalog image set).
+struct LECLogo: View {
+    var body: some View {
+        if let image = UIImage(named: "Logo") {
+            Image(uiImage: image).resizable().scaledToFit()
+        } else {
+            Text("LEC")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(LECStyle.gold)
+        }
+    }
+}
+
+/// UIKit host presented by the bridge / AppDelegate. Portrait-locked;
+/// content is the SwiftUI five-page shell.
+final class LauncherViewController: UIHostingController<LauncherRootView> {
     init(onEnter: (() -> Void)?) {
-        self.onEnter = onEnter
-        super.init(nibName: nil, bundle: nil)
+        super.init(rootView: LauncherRootView(onEnter: onEnter))
     }
 
     @available(*, unavailable)
@@ -173,220 +245,139 @@ final class LauncherViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = LECTheme.background
+    }
+}
 
-        let home = HomePageViewController(onEnter: onEnter)
-        let account = AccountPageViewController()
-        let version = VersionPageViewController()
-        let worlds = WorldsPageViewController()
-        let settings = SettingsPageViewController()
-        pages = [home, account, version, worlds, settings]
-        account.onGoToVersion = { [weak self] in self?.select(2) }
-        home.onGoToPage = { [weak self] index in self?.select(index) }
+struct LauncherRootView: View {
+    let onEnter: (() -> Void)?
+    @State private var selection = 0
 
-        // Header: logo + wordmark.
-        let logo = UIImageView(image: UIImage(named: "Logo"))
-        logo.contentMode = .scaleAspectFit
-        logo.layer.cornerRadius = 10
-        logo.clipsToBounds = true
-        logo.layer.borderColor = LECTheme.gold.withAlphaComponent(0.7).cgColor
-        logo.layer.borderWidth = 1
-        let wordmark = LECTheme.label("LEC 启动器", size: 22, weight: .bold)
-        let header = UIStackView(arrangedSubviews: [logo, wordmark])
-        header.axis = .horizontal
-        header.spacing = 12
-        header.alignment = .center
-        header.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(header)
-
-        contentView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(contentView)
-
-        // Bottom tab bar, self-drawn in the house style.
-        let tabBar = UIView()
-        tabBar.backgroundColor = UIColor(
-            red: 0.07, green: 0.04, blue: 0.06, alpha: 1)
-        tabBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(tabBar)
-        let tabLine = UIView()
-        tabLine.backgroundColor = LECTheme.gold
-        tabLine.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.addSubview(tabLine)
-        let titles = ["主页", "账号", "版本", "世界", "设置"]
-        let tabStack = UIStackView()
-        tabStack.axis = .horizontal
-        tabStack.distribution = .fillEqually
-        tabStack.translatesAutoresizingMaskIntoConstraints = false
-        tabBar.addSubview(tabStack)
-        for (index, title) in titles.enumerated() {
-            let button = UIButton(type: .system)
-            button.setTitle(title, for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-            button.tag = index
-            button.addTarget(
-                self, action: #selector(tabTapped(_:)), for: .touchUpInside)
-            tabButtons.append(button)
-            tabStack.addArrangedSubview(button)
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            TabView(selection: $selection) {
+                HomePageView(onEnter: onEnter, selection: $selection)
+                    .tabItem { Label("主页", systemImage: "house.fill") }
+                    .tag(0)
+                AccountPageView(selection: $selection)
+                    .tabItem { Label("账号", systemImage: "person.crop.circle.fill") }
+                    .tag(1)
+                VersionPageView()
+                    .tabItem { Label("版本", systemImage: "shippingbox.fill") }
+                    .tag(2)
+                WorldsPageView()
+                    .tabItem { Label("世界", systemImage: "globe.asia.australia.fill") }
+                    .tag(3)
+                SettingsPageView()
+                    .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                    .tag(4)
+            }
+            .tint(LECStyle.gold)
+            .toolbarBackground(LECStyle.background, for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
         }
-        NSLayoutConstraint.activate([
-            logo.widthAnchor.constraint(equalToConstant: 40),
-            logo.heightAnchor.constraint(equalToConstant: 40),
-            header.topAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
-            header.leadingAnchor.constraint(
-                equalTo: view.leadingAnchor, constant: 24),
-            contentView.topAnchor.constraint(
-                equalTo: header.bottomAnchor, constant: 6),
-            contentView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            contentView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            contentView.bottomAnchor.constraint(equalTo: tabBar.topAnchor),
-            tabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tabBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            tabLine.topAnchor.constraint(equalTo: tabBar.topAnchor),
-            tabLine.leadingAnchor.constraint(equalTo: tabBar.leadingAnchor),
-            tabLine.trailingAnchor.constraint(equalTo: tabBar.trailingAnchor),
-            tabLine.heightAnchor.constraint(equalToConstant: 1),
-            tabStack.topAnchor.constraint(
-                equalTo: tabBar.topAnchor, constant: 8),
-            tabStack.leadingAnchor.constraint(equalTo: tabBar.leadingAnchor),
-            tabStack.trailingAnchor.constraint(equalTo: tabBar.trailingAnchor),
-            tabStack.bottomAnchor.constraint(
-                equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            tabStack.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        select(0)
+        .background(LECStyle.background)
+        .preferredColorScheme(.dark)
     }
 
-    @objc private func tabTapped(_ sender: UIButton) {
-        select(sender.tag)
-    }
-
-    func select(_ index: Int) {
-        guard index != currentIndex, pages.indices.contains(index) else {
-            return
+    private var header: some View {
+        HStack(spacing: 12) {
+            LECLogo()
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(LECStyle.gold.opacity(0.7), lineWidth: 1))
+            Text("LEC 启动器")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(.white)
+            Spacer()
         }
-        if currentIndex >= 0 {
-            let old = pages[currentIndex]
-            old.willMove(toParent: nil)
-            old.view.removeFromSuperview()
-            old.removeFromParent()
-        }
-        currentIndex = index
-        let page = pages[index]
-        addChild(page)
-        page.view.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(page.view)
-        NSLayoutConstraint.activate([
-            page.view.topAnchor.constraint(equalTo: contentView.topAnchor),
-            page.view.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            page.view.leadingAnchor.constraint(
-                equalTo: contentView.leadingAnchor),
-            page.view.trailingAnchor.constraint(
-                equalTo: contentView.trailingAnchor),
-        ])
-        page.didMove(toParent: self)
-        for (i, button) in tabButtons.enumerated() {
-            button.setTitleColor(
-                i == index ? LECTheme.gold : LECTheme.secondary,
-                for: .normal)
-        }
+        .padding(.horizontal, 24)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .background(LECStyle.background)
     }
 }
 
 /// 主页: identity, readiness at a glance, enter game.
-final class HomePageViewController: LauncherPageViewController {
-    private let onEnter: (() -> Void)?
-    var onGoToPage: ((Int) -> Void)?
-    private let profileLabel = LECTheme.label("", size: 15)
-    private let resourceLabel = LECTheme.label("", size: 15)
-    private let tablesLabel = LECTheme.label("", size: 15)
-    private let worldsLabel = LECTheme.label("", size: 15)
-    private let modeLabel = LECTheme.label("", size: 15)
-    private let errorLabel = LECTheme.label(
-        "", size: 14, color: UIColor(red: 0.95, green: 0.55, blue: 0.45, alpha: 1))
+struct HomePageView: View {
+    let onEnter: (() -> Void)?
+    @Binding var selection: Int
+    @State private var errorText: String?
+    @State private var modeText = ""
+    @State private var profileText = ""
+    @State private var resourceText = ""
+    @State private var tablesText = ""
+    @State private var worldsText = ""
+    @State private var alert: LECAlert?
 
-    init(onEnter: (() -> Void)?) {
-        self.onEnter = onEnter
-        super.init(nibName: nil, bundle: nil)
-    }
+    var body: some View {
+        LECPage {
+            LECCard(title: "LEC") {
+                LECLogo()
+                    .frame(height: 120)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 24))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 24)
+                            .stroke(LECStyle.gold.opacity(0.7), lineWidth: 1))
+                Text("完整启动进世界 · 正版验证后国内源下载 · 离线账号免登录游玩")
+                    .font(.system(size: 14))
+                    .foregroundStyle(LECStyle.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+            LECCard(title: "状态") {
+                if let errorText {
+                    Text(errorText)
+                        .font(.system(size: 14))
+                        .foregroundStyle(LECStyle.danger)
+                }
+                Text(modeText).font(.system(size: 15))
+                Text(profileText).font(.system(size: 15))
+                Text(resourceText).font(.system(size: 15))
+                Text(tablesText).font(.system(size: 15))
+                Text(worldsText).font(.system(size: 15))
+            }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        let hero = addCard(title: "LEC")
-        let logo = UIImageView(image: UIImage(named: "Logo"))
-        logo.contentMode = .scaleAspectFit
-        logo.layer.cornerRadius = 24
-        logo.clipsToBounds = true
-        logo.layer.borderColor = LECTheme.gold.withAlphaComponent(0.7).cgColor
-        logo.layer.borderWidth = 1
-        logo.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        hero.addArrangedSubview(logo)
-        let subtitle = LECTheme.label(
-            "完整启动进世界 · 正版验证后国内源下载 · 离线账号免登录游玩",
-            size: 14, color: LECTheme.secondary)
-        subtitle.textAlignment = .center
-        hero.addArrangedSubview(subtitle)
+            LECButton(title: "进入游戏", filled: true, fontSize: 20) {
+                if let onEnter {
+                    onEnter()
+                } else {
+                    alert = LECAlert(
+                        title: "引擎未接入",
+                        message: "这是外壳构建，还不能进入游戏。")
+                }
+            }
 
-        let status = addCard(title: "状态")
-        status.addArrangedSubview(errorLabel)
-        status.addArrangedSubview(modeLabel)
-        status.addArrangedSubview(profileLabel)
-        status.addArrangedSubview(resourceLabel)
-        status.addArrangedSubview(tablesLabel)
-        status.addArrangedSubview(worldsLabel)
-
-        let enter = LECTheme.button("进入游戏", filled: true)
-        enter.titleLabel?.font = .systemFont(ofSize: 20, weight: .bold)
-        enter.addTarget(self, action: #selector(enterGame), for: .touchUpInside)
-        stack.addArrangedSubview(enter)
-
-        let shortcuts = addCard(title: "快捷入口")
-        for (title, index) in [
-            ("账号与皮肤", 1), ("版本与资源下载", 2),
-            ("世界存档", 3), ("设置 / 日志 / 关于", 4),
-        ] {
-            let button = LECTheme.button(title)
-            button.tag = index
-            button.addTarget(
-                self, action: #selector(shortcut(_:)), for: .touchUpInside)
-            shortcuts.addArrangedSubview(button)
+            LECCard(title: "快捷入口") {
+                LECButton(title: "账号与皮肤") { selection = 1 }
+                LECButton(title: "版本与资源下载") { selection = 2 }
+                LECButton(title: "世界存档") { selection = 3 }
+                LECButton(title: "设置 / 日志 / 关于") { selection = 4 }
+            }
         }
+        .onAppear(perform: refresh)
+        .lecAlert($alert)
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
+    private func refresh() {
         if let error = BootLog.lastError() {
-            errorLabel.text = "上次启动失败：\(error)\n请关闭 App 后重新打开；"
+            errorText = "上次启动失败：\(error)\n请关闭 App 后重新打开；"
                 + "详情见设置页启动日志。"
-            errorLabel.isHidden = false
         } else {
-            errorLabel.isHidden = true
+            errorText = nil
         }
-        modeLabel.text = LaunchPlan.current().summary
-        profileLabel.text = OfflineProfile.loadOrCreate().summary
-        resourceLabel.text = ResourceStatus.summary()
-        tablesLabel.text = DataTablePack.status().summary
+        modeText = LaunchPlan.current().summary
+        profileText = OfflineProfile.loadOrCreate().summary
+        resourceText = ResourceStatus.summary()
+        tablesText = DataTablePack.status().summary
         let count = WorldsStore.list().count
-        worldsLabel.text = count == 0
+        worldsText = count == 0
             ? "世界：暂无存档（可在「世界」页导入）"
             : "世界：\(count) 个存档"
-    }
-
-    @objc private func shortcut(_ sender: UIButton) {
-        onGoToPage?(sender.tag)
-    }
-
-    @objc private func enterGame() {
-        if let onEnter {
-            onEnter()
-        } else {
-            showMessage("引擎未接入", "这是外壳构建，还不能进入游戏。")
-        }
     }
 }
 
