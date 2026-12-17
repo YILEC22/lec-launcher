@@ -33,7 +33,7 @@ final class AccountPageViewController: LauncherPageViewController {
         offline.addArrangedSubview(profileLabel)
         let renameButton = LECTheme.button("改名字")
         renameButton.addTarget(
-            self, action: #selector(rename), for: .touchUpInside)
+            self, action: #selector(renameProfile), for: .touchUpInside)
         offline.addArrangedSubview(renameButton)
         let slimRow = UIStackView(arrangedSubviews: [
             LECTheme.label("纤细体型", size: 15), slimSwitch,
@@ -119,7 +119,7 @@ final class AccountPageViewController: LauncherPageViewController {
         refresh()
     }
 
-    @objc private func rename() {
+    @objc private func renameProfile() {
         let alert = UIAlertController(
             title: "离线账号名字",
             message: "3-16 位字母、数字或下划线。只在本机用，不占服务器名字。"
@@ -170,7 +170,7 @@ final class VersionPageViewController: LauncherPageViewController {
         version.addArrangedSubview(LECTheme.label(
             "LEC 启动器 \(appVersion)\n"
                 + "引擎核心：Horizon 基线 654c3bc（固定版）\n"
-                + LaunchPlan.current().summary
+                + LaunchPlan.current().summary,
             size: 15))
 
         let resources = addCard(title: "游戏资源")
