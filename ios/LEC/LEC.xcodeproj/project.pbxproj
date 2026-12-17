@@ -50,10 +50,7 @@
 				B2C3D4E52F60718293A4B5C6 /* main.swift */,
 				D4E5F607318293A4B5C6D7E8 /* ShellCallbacks.swift */,
 				E5F60718418293A4B5C6D7E8 /* LEC-Bridging-Header.h */,
-				B2C3D4E52F60718293A4B5C6 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
-		D4E5F607318293A4B5C6D7E8 /* ShellCallbacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellCallbacks.swift; sourceTree = "<group>"; };
-		E5F60718418293A4B5C6D7E8 /* LEC-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "LEC-Bridging-Header.h"; sourceTree = "<group>"; };
-		342404D6430163A05DC1040E /* Info.plist */,
+				342404D6430163A05DC1040E /* Info.plist */,
 			);
 			path = LEC;
 			sourceTree = "<group>";
