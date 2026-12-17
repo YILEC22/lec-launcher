@@ -63,25 +63,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Toolchain versions
         run: xcodebuild -version && xcrun --sdk iphoneos --show-sdk-version
-      # Unsigned device build. This may legitimately fail while the
-      # hand-written project is young; a green run only means Xcode can
-      # compile the shell, not that it signs, installs, or runs well.
-      # SYMROOT, not -derivedDataPath: xcodebuild rejects -derivedDataPath
-      # with -target unless a scheme is given (Skeleton #4, exit 64), and
-      # this hand-written project has no shared scheme.
-      - name: Build unsigned
+      - name: Install Rust toolchain and iOS target
         run: |
-          xcodebuild \
-            -project ios/LEC/LEC.xcodeproj \
-            -target LEC \
-            -configuration Release \
-            -sdk iphoneos \
-            SYMROOT="$RUNNER_TEMP/Build" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
-      - name: Inspect product and check for game files
+          read_pin() { sed -n "s/^$1 *= *\"\(.*\)\"$/\1/p" engine/UPSTREAM.toml | head -n 1; }
+          rustup toolchain install "$(read_pin rust_toolchain)" --profile minimal
+          rustup default "$(read_pin rust_toolchain)"
+          rustup target add aarch64-apple-ios
+          rustc --version
+      # Unsigned device build with liblec_bridge.a really linked in
+      # (ci/build-ios-shell.sh: cargo build + xcodebuild with
+      # LEC_BRIDGE_LINKED + nm check for _lec_app_main in the app).
+      # Green means the bridge links and main.swift takes the
+      # lec_app_main path; it does not mean the app signs, installs,
+      # or runs, and the engine is still not embedded.
+      - name: Build unsigned with bridge linked (smoke)
+        run: SYMROOT="$RUNNER_TEMP/Build" bash ci/build-ios-shell.sh
+      - name: Check for game files
         if: always()
-        run: |
-          find "$RUNNER_TEMP/Build" -maxdepth 3 -name '*.app' -print || true
-          bash ci/check-no-game-files.sh .
+        run: bash ci/check-no-game-files.sh .
