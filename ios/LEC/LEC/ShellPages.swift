@@ -348,7 +348,7 @@ final class VersionModel: ObservableObject {
         // will use. (They diverged before: scan saw
         // wrapper/26.3, launch did not.)
         if let (root, _) = PreparedRoot.findComplete(
-            under: documents, maxDepth: 3,
+            under: documents, maxDepth: 4,
             excludeTopLevel: ["game", "home"]) {
             if let data = try? root.bookmarkData(
                 options: [], includingResourceValuesForKeys: nil,
@@ -463,7 +463,7 @@ final class VersionModel: ObservableObject {
         // Same shared finder as launch (this folder, a nested
         // resources/, or wrappers above the root).
         if let (candidate, _) = PreparedRoot.findComplete(
-            under: url, maxDepth: 3,
+            under: url, maxDepth: 4,
             excludeTopLevel: ["game", "home"]) {
             // Bookmark is best-effort only: a complete root inside
             // Documents is re-detected by LaunchPlan at every

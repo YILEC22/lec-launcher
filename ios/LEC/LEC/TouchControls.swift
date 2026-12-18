@@ -28,6 +28,7 @@ final class TouchControlsOverlay: UIView {
     enum Button: Int32 {
         case jump = 0, sneak = 1, sprint = 2, attack = 3, use = 4
         case inventory = 5, drop = 6, swapOffhand = 7
+        case pause = 8, hotbarNext = 9
     }
 
     private static var installed: TouchControlsOverlay?
@@ -95,6 +96,16 @@ final class TouchControlsOverlay: UIView {
     // (menu taps, patch 0007); the look area and joystick claim
     // their zones explicitly.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // Engine menu/title up: every tap belongs to the engine
+        // (patch 0014 translates touch to mouse there); only the
+        // show/hide toggle stays ours. Without this the joystick
+        // and look zones ate menu taps and the title was unusable
+        // after the loading->game handoff.
+        if lecTouchMenuOpen() {
+            let togglePoint = convert(point, to: toggleButton)
+            return toggleButton.bounds.contains(togglePoint)
+                ? toggleButton : nil
+        }
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
     }
@@ -117,6 +128,8 @@ final class TouchControlsOverlay: UIView {
         let inventory = makeButton("背包", .inventory, diameter: 52)
         let drop = makeButton("丢弃", .drop, diameter: 52)
         let swap = makeButton("换手", .swapOffhand, diameter: 52)
+        let pause = makeButton("暂停", .pause, diameter: 52)
+        let hotbar = makeButton("快捷栏", .hotbarNext, diameter: 52)
 
         toggleButton.setTitle("触控", for: .normal)
         toggleButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -132,7 +145,7 @@ final class TouchControlsOverlay: UIView {
         addSubview(toggleButton)
 
         controlViews = [joystick, lookArea, jump, attack, use, sneak,
-                        sprint, inventory, drop, swap]
+                        sprint, inventory, drop, swap, pause, hotbar]
         let guide = safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             // Look drag: right 58% of the screen, full height.
@@ -181,6 +194,13 @@ final class TouchControlsOverlay: UIView {
             swap.trailingAnchor.constraint(
                 equalTo: drop.leadingAnchor, constant: -12),
             swap.topAnchor.constraint(equalTo: inventory.topAnchor),
+            pause.trailingAnchor.constraint(
+                equalTo: swap.leadingAnchor, constant: -12),
+            pause.topAnchor.constraint(equalTo: inventory.topAnchor),
+            hotbar.trailingAnchor.constraint(
+                equalTo: guide.trailingAnchor, constant: -24),
+            hotbar.topAnchor.constraint(
+                equalTo: inventory.bottomAnchor, constant: 12),
 
             toggleButton.leadingAnchor.constraint(
                 equalTo: guide.leadingAnchor, constant: 16),
@@ -498,6 +518,14 @@ private func lecTouchSetMove(left: Float, forward: Float) {
 private func lecTouchLookDelta(dx: Double, dy: Double) {
     #if LEC_BRIDGE_LINKED
     lec_touch_look_delta(dx, dy)
+    #endif
+}
+
+private func lecTouchMenuOpen() -> Bool {
+    #if LEC_BRIDGE_LINKED
+    return lec_touch_menu_open() != 0
+    #else
+    return true
     #endif
 }
 

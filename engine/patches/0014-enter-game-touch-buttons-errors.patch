@@ -1,0 +1,194 @@
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -9405,6 +9405,63 @@
+     /// it a handler both can call and a `gamepad::Route` (screenshot and fullscreen do this). A
+     /// screen's own raw keys, text and mods' key hooks stay raw on purpose.
+     fn handle_window_event_inner(&mut self, event_loop: &dyn EventLoopCtl, mut event: WindowEvent) {
++        // LEC patch 0014: touch -> menu mouse in the Game phase too.
++        // Patch 0007 translated touches only while Loading; after
++        // the loading->game handoff the title and every menu
++        // (pause, death, inventory) ignored Touch, so entering a
++        // world was a race against resource loading. Menu/title
++        // only: in play the shell overlay owns touches.
++        if let WindowEvent::Touch(touch) = event {
++            if self.title.is_some() || self.screen != Screen::Playing {
++                use std::sync::atomic::{AtomicU64, Ordering};
++                use winit::event::TouchPhase;
++                static ACTIVE_TOUCH: AtomicU64 = AtomicU64::new(u64::MAX);
++                let moved = WindowEvent::CursorMoved {
++                    device_id: touch.device_id,
++                    position: touch.location,
++                };
++                let button = |state| WindowEvent::MouseInput {
++                    device_id: touch.device_id,
++                    state,
++                    button: MouseButton::Left,
++                };
++                match touch.phase {
++                    TouchPhase::Started
++                        if ACTIVE_TOUCH
++                            .compare_exchange(
++                                u64::MAX,
++                                touch.id,
++                                Ordering::Relaxed,
++                                Ordering::Relaxed,
++                            )
++                            .is_ok() =>
++                    {
++                        self.handle_window_event_inner(event_loop, moved);
++                        self.handle_window_event_inner(
++                            event_loop,
++                            button(ElementState::Pressed),
++                        );
++                    }
++                    TouchPhase::Moved
++                        if ACTIVE_TOUCH.load(Ordering::Relaxed) == touch.id =>
++                    {
++                        self.handle_window_event_inner(event_loop, moved);
++                    }
++                    TouchPhase::Ended | TouchPhase::Cancelled
++                        if ACTIVE_TOUCH.load(Ordering::Relaxed) == touch.id =>
++                    {
++                        ACTIVE_TOUCH.store(u64::MAX, Ordering::Relaxed);
++                        self.handle_window_event_inner(event_loop, moved);
++                        self.handle_window_event_inner(
++                            event_loop,
++                            button(ElementState::Released),
++                        );
++                    }
++                    _ => {}
++                }
++            }
++            return;
++        }
+         let pressed = match &event {
+             WindowEvent::KeyboardInput { event, .. } => {
+                 event.state == ElementState::Pressed && !event.repeat
+@@ -12053,8 +12110,17 @@
+         // the error.
+         if !options.offscreen && !synchronous_startup(&options) {
+             log::error!("Horizon: {error}");
+-            let settings = Settings::load(&Game::options_path());
+-            return no_resources::show(&vanilla_root, &settings);
++            // LEC patch 0014: on iOS the no-resources window's
++            // exit is a no-op flag and the launcher covers it, so
++            // the reason never reached the player. Return the
++            // error: the bridge shows it and records last-error.
++            #[cfg(target_os = "ios")]
++            return Err(error.into());
++            #[cfg(not(target_os = "ios"))]
++            {
++                let settings = Settings::load(&Game::options_path());
++                return no_resources::show(&vanilla_root, &settings);
++            }
+         }
+         return Err(error.into());
+     }
+--- a/crates/horizon-client/src/game/interface/play_input.rs
++++ b/crates/horizon-client/src/game/interface/play_input.rs
+@@ -716,6 +716,90 @@
+             return;
+         }
+         self.with_input_source(|source, host| source.frame(host));
++        self.input_buttons_frame();
++    }
++
++    /// LEC patch 0014: a registered source's held buttons must
++    /// reach gameplay. `holds()` alone had no consumer for jump/
++    /// sneak/sprint/attack/use/inventory/drop/swap (tick reads
++    /// HeldKeys and mouse state; inventory/drop/swap are key
++    /// edges), so the touch overlay's buttons were dead. Edge-
++    /// detect the mappings each frame and dispatch them exactly
++    /// as the pad routes do (mapped_key / mouse_mapping).
++    fn input_buttons_frame(&mut self) {
++        use std::sync::atomic::{AtomicU32, Ordering};
++        if self.input_source.is_none() {
++            return;
++        }
++        // (mapping, key) pairs; attack/use are mouse buttons and
++        // pause/hotbar are handled below. One local player on iOS;
++        // the static edge state is per-process, not per-Game.
++        const KEYS: [(&str, KeyCode); 6] = [
++            ("key.jump", KeyCode::Space),
++            ("key.sneak", KeyCode::ShiftLeft),
++            ("key.sprint", KeyCode::ControlLeft),
++            ("key.inventory", KeyCode::KeyE),
++            ("key.drop", KeyCode::KeyQ),
++            ("key.swapOffhand", KeyCode::KeyF),
++        ];
++        static PREVIOUS: AtomicU32 = AtomicU32::new(0);
++        let mut now = 0u32;
++        for (index, (mapping, _)) in KEYS.iter().enumerate() {
++            if self.input_holds(mapping) {
++                now |= 1 << index;
++            }
++        }
++        if self.input_holds("key.attack") {
++            now |= 1 << 6;
++        }
++        if self.input_holds("key.use") {
++            now |= 1 << 7;
++        }
++        if self.input_holds("key.pause") {
++            now |= 1 << 8;
++        }
++        if self.input_holds("key.hotbarNext") {
++            now |= 1 << 9;
++        }
++        let previous = PREVIOUS.swap(now, Ordering::Relaxed);
++        let changed = now ^ previous;
++        if changed == 0 {
++            return;
++        }
++        for (index, (_, key)) in KEYS.iter().enumerate() {
++            if changed & (1 << index) != 0 {
++                let down = now & (1 << index) != 0;
++                let _ = self.mapped_key(*key, down, false, *key, Source::Pad);
++            }
++        }
++        for (bit, button) in [(6, MouseButton::Left), (7, MouseButton::Right)] {
++            if changed & (1 << bit) != 0 {
++                let down = now & (1 << bit) != 0;
++                let playing = self.title.is_none() && self.screen == Screen::Playing;
++                if !down || playing {
++                    let _ = self.mouse_mapping(button, down, Source::Pad);
++                }
++            }
++        }
++        if changed & (1 << 8) != 0 && now & (1 << 8) != 0 {
++            let _ = self.mapped_key(
++                KeyCode::Escape,
++                true,
++                false,
++                KeyCode::Escape,
++                Source::Pad,
++            );
++            let _ = self.mapped_key(
++                KeyCode::Escape,
++                false,
++                false,
++                KeyCode::Escape,
++                Source::Pad,
++            );
++        }
++        if changed & (1 << 9) != 0 && now & (1 << 9) != 0 {
++            self.hotbar_step(true);
++        }
+     }
+ 
+     /// The analog move vector (`[left, forward]`, -1..1) while a device moves the player.
+--- a/crates/horizon-client/src/game/interface/startup_menu.rs
++++ b/crates/horizon-client/src/game/interface/startup_menu.rs
+@@ -547,6 +547,12 @@
+                             crate::game::loading_screen::lec_boot_log(&format!(
+                                 "resource loader failed: {error}"
+                             ));
++                            // LEC patch 0014: boot log alone left
++                            // the player on a frozen title. Surface
++                            // the reason (alert + last-error file).
++                            horizon_threads::lec_present_error(&format!(
++                                "资源加载失败：{error}"
++                            ));
+                         } else {
+                             crate::game::loading_screen::lec_boot_log(
+                                 "resource loader done: full resources loaded",

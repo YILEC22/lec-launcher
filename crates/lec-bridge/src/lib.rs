@@ -383,9 +383,10 @@ fn run_embedded_engine(
     let home = PathBuf::from(home_dir);
     touch::lec_touch_register();
     boot_log::install(&home);
-    // A previous run's terminal error must not haunt this run's
-    // launcher home; failures below rewrite the file.
-    let _ = std::fs::remove_file(home.join(LAST_ERROR_FILE));
+    // Keep a previous run's terminal error: the launcher home
+    // shows it as "last launch failed" and the shell clears it
+    // when the user enters the game. Deleting it here hid the
+    // reason before anyone saw it (audit 2026-12-18).
     // Effective mode, decided here (see crate docs): complete root
     // -> full start, anything else -> title-only with the missing
     // pieces named. Never hand `run_client` a full start it would
@@ -538,6 +539,24 @@ pub mod prepared {
     /// Manifest layout this engine reads (`horizon_prepare::SCHEMA`).
     pub const MANIFEST_SCHEMA: i64 = 7;
 
+    /// Engine-pinned manifest data version (Minecraft 26.3); the
+    /// engine hard-fails resource load on any other value.
+    pub const DATA_VERSION: i64 = 5023;
+
+    /// Worldgen bundles the generator hard-reads on world entry.
+    pub const REQUIRED_WORLDGEN_BUNDLES: [&str; 10] = [
+        "block_tags",
+        "biomes",
+        "biome_tags",
+        "conditions",
+        "carvers",
+        "noises",
+        "densities",
+        "rules",
+        "settings",
+        "world_presets",
+    ];
+
     /// Computed tables at the root / under `worldgen` (upstream
     /// `horizon-prepare` TABLES, 22 with `worldgen/block_flags.json`;
     /// the shell calls them "21 + block_flags").
@@ -593,6 +612,15 @@ pub mod prepared {
                     None => missing
                         .push("horizon-resources.json schema=7 (unreadable manifest)".to_string()),
                 }
+                match json_int_field(&text, "data_version") {
+                    Some(DATA_VERSION) => {}
+                    Some(other) => missing.push(format!(
+                        "horizon-resources.json data_version={DATA_VERSION} (found {other})"
+                    )),
+                    None => missing.push(
+                        "horizon-resources.json data_version=5023 (missing)".to_string(),
+                    ),
+                }
                 minecraft_version = json_string_field(&text, "minecraft");
             }
             Err(_) => missing.push("horizon-resources.json".to_string()),
@@ -612,11 +640,47 @@ pub mod prepared {
         if !presets && !biome_params {
             missing.push("worldgen/presets.json (or worldgen/biome_parameters/)".to_string());
         }
-        if !root.join("assets/minecraft/font/default.json").is_file() {
-            missing.push("assets/minecraft/font/default.json".to_string());
+        // Engine hard requirements beyond the tables; each used
+        // to pass this gate and die silently in the loader.
+        let nonempty = |relative: &str| {
+            std::fs::metadata(root.join(relative))
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+        };
+        for bundle in REQUIRED_WORLDGEN_BUNDLES {
+            let relative = format!("worldgen/{bundle}.json");
+            if !nonempty(&relative) {
+                missing.push(relative);
+            }
+        }
+        for extra in [
+            "block-tags.json",
+            "assets/minecraft/font/default.json",
+            "assets/minecraft/textures/colormap/grass.png",
+            "assets/minecraft/textures/colormap/foliage.png",
+            "assets/minecraft/textures/colormap/dry_foliage.png",
+            "data/minecraft/dimension_type/overworld.json",
+        ] {
+            if !nonempty(extra) {
+                missing.push(extra.to_string());
+            }
         }
         if !root.join("data/minecraft").is_dir() {
             missing.push("data/minecraft/".to_string());
+        }
+        let biome_data = std::fs::read_dir(root.join("data/minecraft/worldgen/biome"))
+            .is_ok_and(|mut entries| entries.next().is_some());
+        if !biome_data {
+            missing.push("data/minecraft/worldgen/biome/".to_string());
+        }
+        // The engine's damaged-root gate rejects any empty
+        // top-level .json; name it here instead.
+        if let Ok(entries) = std::fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".json") && !nonempty(&name) {
+                    missing.push(format!("{name} (empty file)"));
+                }
+            }
         }
         Check {
             missing,
@@ -1390,7 +1454,7 @@ mod tests {
 
         std::fs::write(
             root.join("horizon-resources.json"),
-            "{\"schema\": 7, \"minecraft\": \"9.9\"}",
+            "{\"schema\": 7, \"data_version\": 5023, \"minecraft\": \"9.9\"}",
         )
         .unwrap();
         for table in prepared::REQUIRED_TABLES {
@@ -1402,7 +1466,26 @@ mod tests {
         std::fs::write(root.join("worldgen/biome_parameters/overworld.json"), b"{}").unwrap();
         std::fs::create_dir_all(root.join("assets/minecraft/font")).unwrap();
         std::fs::write(root.join("assets/minecraft/font/default.json"), b"{}").unwrap();
-        std::fs::create_dir_all(root.join("data/minecraft")).unwrap();
+        for bundle in prepared::REQUIRED_WORLDGEN_BUNDLES {
+            std::fs::write(root.join(format!("worldgen/{bundle}.json")), b"{}").unwrap();
+        }
+        std::fs::write(root.join("block-tags.json"), b"{}").unwrap();
+        std::fs::create_dir_all(root.join("assets/minecraft/textures/colormap")).unwrap();
+        for map in ["grass", "foliage", "dry_foliage"] {
+            std::fs::write(
+                root.join(format!("assets/minecraft/textures/colormap/{map}.png")),
+                b"x",
+            )
+            .unwrap();
+        }
+        std::fs::create_dir_all(root.join("data/minecraft/dimension_type")).unwrap();
+        std::fs::write(
+            root.join("data/minecraft/dimension_type/overworld.json"),
+            b"{}",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("data/minecraft/worldgen/biome")).unwrap();
+        std::fs::write(root.join("data/minecraft/worldgen/biome/plains.json"), b"{}").unwrap();
         let full = prepared::check(&root);
         assert!(full.is_complete(), "missing: {:?}", full.missing);
         assert_eq!(full.minecraft_version.as_deref(), Some("9.9"));

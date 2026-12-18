@@ -162,7 +162,9 @@ enum lec_touch_button {
     LEC_TOUCH_USE = 4,    /* held, like right mouse (place) */
     LEC_TOUCH_INVENTORY = 5,
     LEC_TOUCH_DROP = 6,
-    LEC_TOUCH_SWAP_OFFHAND = 7
+    LEC_TOUCH_SWAP_OFFHAND = 7,
+    LEC_TOUCH_PAUSE = 8,
+    LEC_TOUCH_HOTBAR_NEXT = 9
 };
 /* Register the engine input source; idempotent, no-op shell-only.
  * lec_app_main already calls it before entering the engine. */
@@ -178,6 +180,8 @@ void lec_touch_set_button(int button, int down);
 void lec_touch_set_sensitivity(double sensitivity);
 /* Clear joystick, look backlog and buttons (menu/background). */
 void lec_touch_reset(void);
+/* 1 while engine menu/title is up: overlay passes taps through. */
+int lec_touch_menu_open(void);
 /* Static string; do not free. */
 const char *lec_status_message(int code);
 

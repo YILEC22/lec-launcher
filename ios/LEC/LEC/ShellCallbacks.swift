@@ -111,6 +111,10 @@ final class ShellCallbacks: NSObject {
     private func presentLauncher() -> Int32 {
         guard launcher == nil, let presenter else { return 1 }
         let page = LauncherViewController(onEnter: { [weak self] in
+            // Previous launch's error has been seen on the home
+            // page; entering clears it so it cannot haunt the
+            // next launch as a false failure.
+            BootLog.clearLastError()
             // Entering the game: dismiss the portrait shell, then
             // put the touch overlay over the landscape engine window.
             self?.launcher?.dismiss(animated: true) {

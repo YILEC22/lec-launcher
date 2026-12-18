@@ -36,7 +36,11 @@ pub mod button {
     pub const INVENTORY: c_int = 5;
     pub const DROP: c_int = 6;
     pub const SWAP_OFFHAND: c_int = 7;
-    pub const COUNT: usize = 8;
+    /// Pause menu (Escape edge; consumed by patch 0014).
+    pub const PAUSE: c_int = 8;
+    /// Next hotbar slot (consumed by patch 0014).
+    pub const HOTBAR_NEXT: c_int = 9;
+    pub const COUNT: usize = 10;
 }
 
 /// Vanilla mapping name each button holds, by `button` value. These
@@ -51,6 +55,8 @@ const BUTTON_MAPPINGS: [&str; button::COUNT] = [
     "key.inventory",
     "key.drop",
     "key.swapOffhand",
+    "key.pause",
+    "key.hotbarNext",
 ];
 
 /// Joystick deadzone (fraction of full tilt) and the look scale:
@@ -76,6 +82,11 @@ struct TouchState {
     look_points: [f64; 2],
     sensitivity: f64,
     buttons: [bool; button::COUNT],
+    /// Engine menu/title open, reported by the input source each
+    /// frame. The Swift overlay reads it (lec_touch_menu_open) and
+    /// passes menu taps through to the engine instead of eating
+    /// them with the joystick/look areas.
+    menu_open: bool,
 }
 
 impl TouchState {
@@ -85,6 +96,7 @@ impl TouchState {
         look_points: [0.0, 0.0],
         sensitivity: 1.0,
         buttons: [false; button::COUNT],
+        menu_open: true,
     };
 
     fn reset_inputs(&mut self) {
@@ -225,6 +237,14 @@ pub extern "C" fn lec_touch_reset() {
     with_state(|state| state.reset_inputs());
 }
 
+/// 1 while the engine shows a menu/title (overlay must pass taps
+/// through), 0 in play. Defaults to 1 until the engine's first
+/// frame reports, so the title screen is tappable immediately.
+#[unsafe(no_mangle)]
+pub extern "C" fn lec_touch_menu_open() -> c_int {
+    with_state(|state| c_int::from(state.menu_open))
+}
+
 // ---- Engine side ----
 
 #[cfg(feature = "engine")]
@@ -260,17 +280,24 @@ mod engine {
 
     impl TouchSource {
         fn playable(host: &dyn InputHost) -> bool {
-            host.has_player() && !host.menu_open() && host.focused()
+            // Not host.focused(): winit iOS focus semantics are
+            // unverified and a constant false would kill all touch
+            // input; backgrounding disables the overlay shell-side.
+            host.has_player() && !host.menu_open()
         }
     }
 
     impl InputSource for TouchSource {
         fn frame(&mut self, host: &dyn InputHost) {
-            // A menu or backgrounding mid-hold must not leave a
-            // button stuck down when play resumes.
-            if !Self::playable(host) {
-                with_state(|state: &mut TouchState| state.reset_inputs());
-            }
+            let menu_open = host.menu_open() || !host.has_player();
+            with_state(|state: &mut TouchState| {
+                state.menu_open = menu_open;
+                // A menu or backgrounding mid-hold must not leave a
+                // button stuck down when play resumes.
+                if menu_open {
+                    state.reset_inputs();
+                }
+            });
         }
 
         fn move_vector(&self, host: &dyn InputHost) -> Option<[f32; 2]> {

@@ -134,3 +134,16 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   docs/ENGINE_FULL_START.md。编号说明：0012 留给触控线，本补丁
   用 0013；已验证 0001–0012 后顺序应用干净（0012 只动
   play_input.rs，与本补丁无同文件冲突）。
+- **0014 进游戏链深审计修复**（2026-12-18）：① Game 阶段菜单/标题
+  触控转鼠标左键（0007 只在 Loading 阶段转，handoff 后标题/暂停/
+  死亡/容器菜单点不动，进世界成了和资源加载赛跑）；游玩中不转，
+  触控归外壳 overlay。② 注册输入源按钮边沿派发：`holds()` 原先
+  没有消费者，overlay 的跳/潜行/疾跑/攻击/使用/背包/丢弃/副手
+  全是死的；`input_frame` 每帧边沿检测后经 `mapped_key`/
+  `mouse_mapping`（Source::Pad）派发，另加 key.pause（Escape 边沿）
+  与 key.hotbarNext（hotbar_step）。③ loader 失败除 boot log 外经
+  `lec_present_error` 弹错误面并写 last-error，不再冻结标题屏。
+  ④ iOS 上 missing_resources 直接返回 Err 给 bridge 错误面，不进
+  no-resources 窗口（其 exit 在 iOS 是空转标志且被启动页盖住）。
+  已验证：0013 之后顺序应用干净（reverse check 通过）；未编译
+  上游整仓、未上真机。

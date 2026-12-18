@@ -668,7 +668,20 @@ struct HomePageView: View {
 
             LECButton(title: "进入游戏", filled: true, fontSize: 20) {
                 if let onEnter {
-                    onEnter()
+                    // The engine's mode was fixed at process start.
+                    // Material imported since then needs a restart;
+                    // say so instead of revealing a title-only
+                    // engine that silently swallows world entry.
+                    if let launched = LaunchPlan.launchedPlan,
+                       launched.titleOnly,
+                       !LaunchPlan.current().titleOnly {
+                        alert = LECAlert(
+                            title: "需要重启 App",
+                            message: "完整资源已识别，但本次启动还是标题模式。"
+                                + "把 App 从后台划掉重开，再点进入游戏。")
+                    } else {
+                        onEnter()
+                    }
                 } else {
                     alert = LECAlert(
                         title: "引擎未接入",
@@ -694,7 +707,14 @@ struct HomePageView: View {
         } else {
             errorText = nil
         }
-        modeText = LaunchPlan.current().summary
+        let current = LaunchPlan.current()
+        if let launched = LaunchPlan.launchedPlan,
+           launched.titleOnly != current.titleOnly {
+            modeText = "本次启动：\(launched.summary)\n"
+                + "下次启动：\(current.summary)（重启 App 生效）"
+        } else {
+            modeText = current.summary
+        }
         profileText = OfflineProfile.loadOrCreate().summary
         resourceText = ResourceStatus.summary()
         tablesText = DataTablePack.status().summary

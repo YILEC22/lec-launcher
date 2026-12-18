@@ -62,6 +62,7 @@ if let data = UserDefaults.standard.data(forKey: ShellCallbacks.bookmarkKey) {
     }
 }
 let plan = LaunchPlan.resolve(bookmark: bookmarkURL)
+LaunchPlan.launchedPlan = plan
 let resourcesPath = plan.root?.path
 
 // Offline character card + launcher settings, applied before the

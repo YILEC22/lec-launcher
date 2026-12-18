@@ -651,6 +651,10 @@ struct LECSettings: Codable {
             ("graphicsPreset", "\"\(preset)\""),
             ("renderDistance", "\(distance)"),
             ("maxFps", "\(fps)"),
+            // iOS focus loss (call, app switch) must not drop the
+            // player into a pause screen they may not be able to
+            // leave; the overlay pause button is the way in.
+            ("pauseOnLostFocus", "false"),
         ]
         let optionsURL = gameDir.appendingPathComponent("options.txt")
         let existing = (try? String(contentsOf: optionsURL, encoding: .utf8)) ?? ""
@@ -772,7 +776,12 @@ enum WorldsStore {
     static func roots() -> [URL] {
         let documents = FileManager.default.urls(
             for: .documentDirectory, in: .userDomainMask)[0]
+        // The engine reads/writes saves under game_dir/saves
+        // (cwd is game_dir); that is the import root and first
+        // listing root. The old worlds/ roots stay listed so
+        // earlier imports remain visible/deletable.
         return [
+            documents.appendingPathComponent("game/saves", isDirectory: true),
             documents.appendingPathComponent("game/worlds", isDirectory: true),
             documents.appendingPathComponent("home/worlds", isDirectory: true),
         ]
@@ -963,10 +972,33 @@ enum PreparedRoot {
             "game/prepared-resources", isDirectory: true)
     }
 
+    /// Engine-pinned manifest data version (upstream DATA_VERSION
+    /// for Minecraft 26.3). The engine hard-fails resource load
+    /// on any other value, so the gate checks it too — schema=7
+    /// alone let wrong-version roots through to a frozen loader.
+    static let requiredDataVersion = 5023
+
+    /// Worldgen bundles the generator hard-reads on world entry.
+    static let requiredWorldgenBundles = [
+        "block_tags", "biomes", "biome_tags", "conditions",
+        "carvers", "noises", "densities", "rules", "settings",
+        "world_presets",
+    ]
+
     static func check(_ root: URL) -> Check {
         let fm = FileManager.default
         var missing: [String] = []
         var version: String?
+        func nonemptyFile(_ relative: String) -> Bool {
+            let url = root.appendingPathComponent(relative)
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory),
+                  !isDirectory.boolValue,
+                  let size = (try? fm.attributesOfItem(
+                      atPath: url.path))?[.size] as? NSNumber
+            else { return false }
+            return size.intValue > 0
+        }
         let manifestURL = root.appendingPathComponent("horizon-resources.json")
         if let data = try? Data(contentsOf: manifestURL),
            let object = try? JSONSerialization.jsonObject(with: data)
@@ -976,35 +1008,65 @@ enum PreparedRoot {
                 missing.append(
                     "horizon-resources.json schema=7（当前 \(schema.map(String.init) ?? "无")）")
             }
+            let dataVersion = (object["data_version"] as? NSNumber)?.intValue
+            if dataVersion != requiredDataVersion {
+                missing.append(
+                    "horizon-resources.json data_version=\(requiredDataVersion)"
+                        + "（当前 \(dataVersion.map(String.init) ?? "无")，版本不匹配）")
+            }
             version = object["minecraft"] as? String
         } else {
             missing.append("horizon-resources.json")
         }
-        for table in DataTablePack.requiredFiles {
-            let url = root.appendingPathComponent(table)
-            let size = (try? fm.attributesOfItem(atPath: url.path))?[.size]
-                as? NSNumber
-            if size == nil || size?.intValue == 0 {
-                missing.append(table)
-            }
+        for table in DataTablePack.requiredFiles
+        where !nonemptyFile(table) {
+            missing.append(table)
         }
-        let presets = fm.fileExists(atPath: root.appendingPathComponent(
-            "worldgen/presets.json").path)
+        // Engine hard requirements beyond the tables (audit
+        // 2026-12-18): each of these failing used to pass this
+        // gate and die silently in the resource loader.
+        for bundle in requiredWorldgenBundles
+        where !nonemptyFile("worldgen/\(bundle).json") {
+            missing.append("worldgen/\(bundle).json")
+        }
+        for extra in [
+            "block-tags.json",
+            "assets/minecraft/font/default.json",
+            "assets/minecraft/textures/colormap/grass.png",
+            "assets/minecraft/textures/colormap/foliage.png",
+            "assets/minecraft/textures/colormap/dry_foliage.png",
+            "data/minecraft/dimension_type/overworld.json",
+        ] where !nonemptyFile(extra) {
+            missing.append(extra)
+        }
+        let presets = nonemptyFile("worldgen/presets.json")
         let biomeParams = (try? fm.contentsOfDirectory(
             atPath: root.appendingPathComponent(
                 "worldgen/biome_parameters").path))?.isEmpty == false
         if !presets && !biomeParams {
             missing.append("worldgen/presets.json（或 biome_parameters/）")
         }
-        if !fm.fileExists(atPath: root.appendingPathComponent(
-            "assets/minecraft/font/default.json").path) {
-            missing.append("assets/minecraft/font/default.json")
-        }
         var isDirectory: ObjCBool = false
         if !fm.fileExists(
             atPath: root.appendingPathComponent("data/minecraft").path,
             isDirectory: &isDirectory) || !isDirectory.boolValue {
             missing.append("data/minecraft/")
+        }
+        let biomeData = (try? fm.contentsOfDirectory(
+            atPath: root.appendingPathComponent(
+                "data/minecraft/worldgen/biome").path))?.isEmpty == false
+        if !biomeData {
+            missing.append("data/minecraft/worldgen/biome/")
+        }
+        // The engine's damaged-root gate rejects a root holding
+        // ANY empty top-level .json; name it here instead.
+        if let children = try? fm.contentsOfDirectory(
+            atPath: root.path) {
+            for child in children where child.hasSuffix(".json") {
+                if !nonemptyFile(child) {
+                    missing.append("\(child)（空文件）")
+                }
+            }
         }
         return Check(missing: missing, minecraftVersion: version)
     }
@@ -1119,7 +1181,7 @@ enum LaunchPlan {
 
     static func documentsCompleteRoot() -> (URL, PreparedRoot.Check)? {
         PreparedRoot.findComplete(
-            under: documentsURL(), maxDepth: 3,
+            under: documentsURL(), maxDepth: 4,
             excludeTopLevel: ["game", "home"])
     }
 
@@ -1151,7 +1213,7 @@ enum LaunchPlan {
         }
         var best: (URL, PreparedRoot.Check)?
         for candidate in PreparedRoot.candidates(
-            under: documents, maxDepth: 3,
+            under: documents, maxDepth: 4,
             excludeTopLevel: ["game", "home"]) {
             let check = PreparedRoot.check(candidate)
             if best == nil
@@ -1169,26 +1231,40 @@ enum LaunchPlan {
 
     /// `bookmark` is the already-resolved picked folder (caller
     /// holds security-scoped access while this reads it), or nil.
+    /// The plan this process actually launched with, set by
+    /// main.swift before the engine starts. The home page
+    /// compares it with the current plan: material imported
+    /// mid-run only takes effect next launch, and the UI must
+    /// say so instead of promising a full start it cannot give.
+    static var launchedPlan: Plan?
+
     static func resolve(bookmark: URL?) -> Plan {
         let fm = FileManager.default
-        var bookmarkRoot: URL?
-        var bookmarkCheck: PreparedRoot.Check?
-        if let bookmark {
-            bookmarkRoot = ResourceRoot.detect(under: bookmark)
-            bookmarkCheck = PreparedRoot.check(bookmarkRoot!)
-            if bookmarkCheck!.isComplete {
-                return Plan(
-                    root: bookmarkRoot, titleOnly: false,
-                    source: "自备文件夹", missingForFull: [],
-                    minecraftVersion: bookmarkCheck!.minecraftVersion)
-            }
-        }
+        // Freshly copied material in Documents wins over an old
+        // bookmarked root; there is no clear-bookmark UI, so the
+        // old order pinned launches to the first complete folder
+        // ever picked.
         if let (documentsRoot, documentsCheck) = documentsCompleteRoot() {
             return Plan(
                 root: documentsRoot, titleOnly: false,
                 source: "LEC 文件夹「\(documentsRoot.lastPathComponent)」",
                 missingForFull: [],
                 minecraftVersion: documentsCheck.minecraftVersion)
+        }
+        var bookmarkRoot: URL?
+        var bookmarkCheck: PreparedRoot.Check?
+        if let bookmark {
+            // Same finder/depth as every other path: picking the
+            // wrapper (horizon-client) must find 26.3 inside it.
+            if let (found, check) = PreparedRoot.findComplete(
+                under: bookmark, maxDepth: 4) {
+                return Plan(
+                    root: found, titleOnly: false,
+                    source: "自备文件夹", missingForFull: [],
+                    minecraftVersion: check.minecraftVersion)
+            }
+            bookmarkRoot = ResourceRoot.detect(under: bookmark)
+            bookmarkCheck = PreparedRoot.check(bookmarkRoot!)
         }
         let prepared = PreparedRoot.preparedURL()
         var preparedCheck: PreparedRoot.Check?
@@ -1257,6 +1333,13 @@ enum BootLog {
         } else {
             try? text.write(to: url, atomically: true, encoding: .utf8)
         }
+    }
+
+    static func clearLastError() {
+        let documents = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.removeItem(
+            at: documents.appendingPathComponent("home/lec-last-error.txt"))
     }
 
     static func lastError() -> String? {
