@@ -343,6 +343,23 @@ final class VersionModel: ObservableObject {
         let fm = FileManager.default
         let documents = fm.urls(
             for: .documentDirectory, in: .userDomainMask)[0]
+        // Complete root first, via the exact finder + depth the
+        // launch plan uses: whatever this recognizes, launch
+        // will use. (They diverged before: scan saw
+        // wrapper/26.3, launch did not.)
+        if let (root, _) = PreparedRoot.findComplete(
+            under: documents, maxDepth: 3,
+            excludeTopLevel: ["game", "home"]) {
+            if let data = try? root.bookmarkData(
+                options: [], includingResourceValuesForKeys: nil,
+                relativeTo: nil) {
+                UserDefaults.standard.set(
+                    data, forKey: ResourceStatus.bookmarkKey)
+            }
+            return ["已识别完整资源文件夹「"
+                + root.lastPathComponent
+                + "」，重启 App 即完整启动"]
+        }
         // Materials may sit directly in Documents.
         var found = importBundle(from: documents, shallowOnly: true)
         if found.contains(where: { $0.hasPrefix("已识别完整") }) {
@@ -371,8 +388,14 @@ final class VersionModel: ObservableObject {
         refresh()
         // A complete root (picked or scanned in Documents) needs
         // no assembly even though prep.assembled (on-device
-        // assembly output) is still false.
-        if !LaunchPlan.current().titleOnly {
+        // assembly output) is still false. The imported-message
+        // check is belt-and-braces: recognition and launch now
+        // share one finder, but never again tell the user
+        // "还差数据表包" in the same breath as "已识别完整".
+        if !LaunchPlan.current().titleOnly
+            || imported.contains(where: {
+                $0.hasPrefix("已识别完整")
+            }) {
             alert = LECAlert(
                 title: "已准备好",
                 message: imported.joined(separator: "\n")
@@ -436,21 +459,12 @@ final class VersionModel: ObservableObject {
             }
             return []
         }
-        // A complete prepared root needs no assembly at all. It
-        // may be this folder, a nested resources/, or one level
-        // down (user copied the root folder into Documents).
-        var candidates = [url, ResourceRoot.detect(under: url)]
-        if let children = try? fm.contentsOfDirectory(
-            at: url, includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]) {
-            for child in children where child.lastPathComponent != "game"
-                && child.lastPathComponent != "home" {
-                candidates.append(child)
-                candidates.append(ResourceRoot.detect(under: child))
-            }
-        }
-        for candidate in candidates
-        where PreparedRoot.check(candidate).isComplete {
+        // A complete prepared root needs no assembly at all.
+        // Same shared finder as launch (this folder, a nested
+        // resources/, or wrappers above the root).
+        if let (candidate, _) = PreparedRoot.findComplete(
+            under: url, maxDepth: 3,
+            excludeTopLevel: ["game", "home"]) {
             // Bookmark is best-effort only: a complete root inside
             // Documents is re-detected by LaunchPlan at every
             // launch, so recognition must not hinge on saving or
@@ -685,6 +699,9 @@ struct VersionPageView: View {
                     + "引擎核心：Horizon 基线 654c3bc（固定版）\n"
                     + LaunchPlan.current().summary)
                     .font(.system(size: 15))
+                Text(LaunchPlan.diagnostics())
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
             }
 
             LECCard(title: "进世界准备") {

@@ -1008,6 +1008,67 @@ enum PreparedRoot {
         }
         return Check(missing: missing, minecraftVersion: version)
     }
+
+    /// THE single complete-root finder. Every recognition path
+    /// (Documents scan, picker bundle, launch plan) must go
+    /// through here so "scan recognized it" and "launch uses it"
+    /// can never disagree again. They did on device 2026-12-18
+    /// (#18 and #19): the scan checked two levels below
+    /// Documents (wrapper/26.3) while LaunchPlan checked only
+    /// one (wrapper), so a root copied inside its parent folder
+    /// was "已识别完整" yet launch stayed title-only. Breadth-
+    /// first to `maxDepth` below `base`, bounded candidate count,
+    /// directory-ness from the filesystem (never
+    /// `URL.hasDirectoryPath`, which only reflects a trailing
+    /// slash). Top-level `excludeTopLevel` names (internal
+    /// game/ + home/) are never entered.
+    static func candidates(
+        under base: URL, maxDepth: Int,
+        excludeTopLevel: Set<String> = []
+    ) -> [URL] {
+        let fm = FileManager.default
+        func isDirectory(_ url: URL) -> Bool {
+            var flag: ObjCBool = false
+            return fm.fileExists(atPath: url.path, isDirectory: &flag)
+                && flag.boolValue
+        }
+        var result: [URL] = []
+        var queue: [(URL, Int)] = [(base, 0)]
+        var head = 0
+        while head < queue.count, result.count < 300 {
+            let (url, depth) = queue[head]
+            head += 1
+            result.append(url)
+            guard depth < maxDepth else { continue }
+            let children = (try? fm.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles])) ?? []
+            for child in children.sorted(
+                by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                if depth == 0,
+                   excludeTopLevel.contains(child.lastPathComponent) {
+                    continue
+                }
+                if isDirectory(child) {
+                    queue.append((child, depth + 1))
+                }
+            }
+        }
+        return result
+    }
+
+    static func findComplete(
+        under base: URL, maxDepth: Int,
+        excludeTopLevel: Set<String> = []
+    ) -> (URL, Check)? {
+        for candidate in candidates(
+            under: base, maxDepth: maxDepth,
+            excludeTopLevel: excludeTopLevel) {
+            let check = check(candidate)
+            if check.isComplete { return (candidate, check) }
+        }
+        return nil
+    }
 }
 
 /// Which resources root this launch uses and in which mode. The
@@ -1045,30 +1106,65 @@ enum LaunchPlan {
     /// our own container can fail to resolve / start security-
     /// scoped access, which silently dropped a recognized
     /// complete root back to title-only after restart (device
-    /// 2026-12-18, root "26.3"). Candidates: Documents itself,
-    /// each child folder, and a nested resources/ under a child.
+    /// 2026-12-18, root "26.3"). Same finder and same depth as
+    /// the Documents scan (PreparedRoot.findComplete, 3 levels:
+    /// Documents/26.3, Documents/horizon-client/26.3, one more
+    /// wrapper) — #19 checked only one level here while the
+    /// scan checked two, so recognition and launch disagreed.
     /// Internal game/ + home/ are excluded.
-    static func documentsCompleteRoot() -> (URL, PreparedRoot.Check)? {
-        let fm = FileManager.default
-        let documents = fm.urls(
+    static func documentsURL() -> URL {
+        FileManager.default.urls(
             for: .documentDirectory, in: .userDomainMask)[0]
-        var candidates = [documents]
-        let children = (try? fm.contentsOfDirectory(
-            at: documents, includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles])) ?? []
-        for child in children.sorted(
-            by: { $0.lastPathComponent < $1.lastPathComponent })
-        where child.lastPathComponent != "game"
-            && child.lastPathComponent != "home"
-            && child.hasDirectoryPath {
-            candidates.append(child)
-            candidates.append(ResourceRoot.detect(under: child))
+    }
+
+    static func documentsCompleteRoot() -> (URL, PreparedRoot.Check)? {
+        PreparedRoot.findComplete(
+            under: documentsURL(), maxDepth: 3,
+            excludeTopLevel: ["game", "home"])
+    }
+
+    /// One-line diagnostic for the version page: what sits in
+    /// Documents and how close the nearest candidate is, so a
+    /// device screenshot alone identifies the failure instead of
+    /// another guess-and-build round.
+    static func diagnostics() -> String {
+        let fm = FileManager.default
+        let documents = documentsURL()
+        let children = ((try? fm.contentsOfDirectory(
+            at: documents, includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles])) ?? [])
+            .map(\.lastPathComponent)
+            .filter { $0 != "game" && $0 != "home" }
+            .sorted()
+        let listing = children.isEmpty
+            ? "空" : children.prefix(6).joined(separator: "、")
+        func relative(_ url: URL) -> String {
+            let base = documents.path.hasSuffix("/")
+                ? documents.path : documents.path + "/"
+            return url.path.hasPrefix(base)
+                ? String(url.path.dropFirst(base.count))
+                : url.lastPathComponent
         }
-        for candidate in candidates {
+        if let (root, _) = documentsCompleteRoot() {
+            return "诊断：LEC 文件夹含 \(listing)；完整根 "
+                + "\(relative(root)) 已识别"
+        }
+        var best: (URL, PreparedRoot.Check)?
+        for candidate in PreparedRoot.candidates(
+            under: documents, maxDepth: 3,
+            excludeTopLevel: ["game", "home"]) {
             let check = PreparedRoot.check(candidate)
-            if check.isComplete { return (candidate, check) }
+            if best == nil
+                || check.missing.count < best!.1.missing.count {
+                best = (candidate, check)
+            }
         }
-        return nil
+        guard let (url, check) = best, !check.missing.isEmpty else {
+            return "诊断：LEC 文件夹含 \(listing)；未找到完整根"
+        }
+        return "诊断：LEC 文件夹含 \(listing)；最接近 "
+            + "\(relative(url)) 缺 \(check.missing.count) 项："
+            + check.missing.prefix(3).joined(separator: "、")
     }
 
     /// `bookmark` is the already-resolved picked folder (caller
