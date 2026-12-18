@@ -1036,6 +1036,8 @@ enum PreparedRoot {
             "assets/minecraft/textures/colormap/foliage.png",
             "assets/minecraft/textures/colormap/dry_foliage.png",
             "data/minecraft/dimension_type/overworld.json",
+            "data/minecraft/dimension_type/the_nether.json",
+            "data/minecraft/dimension_type/the_end.json",
         ] where !nonemptyFile(extra) {
             missing.append(extra)
         }

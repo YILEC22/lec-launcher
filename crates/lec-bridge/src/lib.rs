@@ -664,6 +664,8 @@ pub mod prepared {
             "assets/minecraft/textures/colormap/foliage.png",
             "assets/minecraft/textures/colormap/dry_foliage.png",
             "data/minecraft/dimension_type/overworld.json",
+            "data/minecraft/dimension_type/the_nether.json",
+            "data/minecraft/dimension_type/the_end.json",
         ] {
             if !nonempty(extra) {
                 missing.push(extra.to_string());
@@ -1505,11 +1507,15 @@ mod tests {
             .unwrap();
         }
         std::fs::create_dir_all(root.join("data/minecraft/dimension_type")).unwrap();
-        std::fs::write(
-            root.join("data/minecraft/dimension_type/overworld.json"),
-            b"{}",
-        )
-        .unwrap();
+        for dimension in ["overworld", "the_nether", "the_end"] {
+            std::fs::write(
+                root.join(format!(
+                    "data/minecraft/dimension_type/{dimension}.json"
+                )),
+                b"{}",
+            )
+            .unwrap();
+        }
         std::fs::create_dir_all(root.join("data/minecraft/worldgen/biome")).unwrap();
         std::fs::write(root.join("data/minecraft/worldgen/biome/plains.json"), b"{}").unwrap();
         let full = prepared::check(&root);

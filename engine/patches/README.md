@@ -153,3 +153,9 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   + boot log，不再静默退出或等 run_client 返回才报错。已验证：
   0014 之后顺序应用干净（reverse check 通过）；未编译上游整仓、
   未上真机。
+- **0016 旧 prepare 合成**（2026-12-19）：用户自备根是旧版 prepare
+  产物，`block-behaviours.json` 缺新键 `fluid_state_definitions`，
+  引擎硬失败「re-run horizon-prepare」。该表由已校验的 vanilla
+  流体注册表确定性决定，缺键时内存合成（present 但损坏仍报错）；
+  同理旧碰撞表缺 `canonical` 标识时按几何（空/整块）重绑。
+  behaviours 快照 VERSION 6→7。未上真机。

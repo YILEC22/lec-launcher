@@ -1,0 +1,168 @@
+diff --git a/crates/horizon-world/src/collision.rs b/crates/horizon-world/src/collision.rs
+index 89a5d25..f52b879 100644
+--- a/crates/horizon-world/src/collision.rs
++++ b/crates/horizon-world/src/collision.rs
+@@ -213,6 +213,27 @@ impl<'r> CachedCollisionRegistry<'r> {
+             grids.entry(key).or_insert_with(|| shape.clone());
+             shapes.push(shape);
+         }
++        // LEC: older exports omit `canonical`. The two canonical
++        // identities are fixed geometry (empty / unit cube), so
++        // rebind the matching entries instead of refusing the root.
++        if !canonical_identities {
++            let mut rebound = [false; 2];
++            for shape in &mut shapes {
++                if !rebound[0] && shape.is_empty() {
++                    *shape = VoxelShape::empty();
++                    rebound[0] = true;
++                } else if !rebound[1]
++                    && shape.boxes().len() == 1
++                    && Axis::ALL.into_iter().all(|axis| {
++                        shape.min(axis) == 0.0 && shape.max(axis) == 1.0
++                    })
++                {
++                    *shape = VoxelShape::block();
++                    rebound[1] = true;
++                }
++            }
++            canonical_identities = rebound == [true, true];
++        }
+         let Some(Tag::IntArray(state_shapes)) = tag.get("cached_shapes") else {
+             return Err(invalid("missing cached shape mapping"));
+         };
+diff --git a/crates/horizon-world/src/fluid_definitions.rs b/crates/horizon-world/src/fluid_definitions.rs
+index b1ef89e..18b70bc 100644
+--- a/crates/horizon-world/src/fluid_definitions.rs
++++ b/crates/horizon-world/src/fluid_definitions.rs
+@@ -1,5 +1,5 @@
+ //! Fluid definitions exported from the pinned game's registry, validated at load.
+-use crate::fluid::FluidState;
++use crate::fluid::{FluidKind, FluidState};
+ use std::{
+     collections::{BTreeMap, HashMap},
+     fmt, io,
+@@ -49,16 +49,24 @@ pub fn load(
+             FluidDefinitionLoadError::Invalid,
+         )
+     };
+-    let entries = value
+-        .get("fluid_state_definitions")
+-        .ok_or_else(|| {
+-            io::Error::new(
+-                io::ErrorKind::InvalidData,
+-                FluidDefinitionLoadError::Missing,
+-            )
+-        })?
+-        .as_object()
+-        .ok_or_else(invalid)?;
++    // LEC: preparations predating this export lack the key. The
++    // vanilla definitions are fixed by the fluid registry the
++    // caller already validated, so synthesize them in memory
++    // instead of refusing the whole root; a present but malformed
++    // export still fails below.
++    let synthesized;
++    let entries = match value.get("fluid_state_definitions") {
++        Some(entries) => entries.as_object().ok_or_else(invalid)?,
++        None => {
++            synthesized = synthesize(fluids).ok_or_else(|| {
++                io::Error::new(
++                    io::ErrorKind::InvalidData,
++                    FluidDefinitionLoadError::Missing,
++                )
++            })?;
++            &synthesized
++        }
++    };
+     if entries.len() != fluids.len() {
+         return Err(invalid());
+     }
+@@ -109,6 +117,52 @@ pub fn load(
+         .collect()
+ }
+ 
++/// The export a current prepare writes for the vanilla fluids:
++/// empty has no properties, sources carry `falling`, flowing
++/// fluids add `level` 1..=8; defaults are the vanilla default
++/// states (source, not falling).
++fn synthesize(
++    fluids: &[&str],
++) -> Option<serde_json::Map<String, serde_json::Value>> {
++    let mut entries = serde_json::Map::new();
++    for &id in fluids {
++        let kind = FluidKind::from_name(id)?;
++        if kind.vanilla_index().is_none() {
++            return None;
++        }
++        let flowing = matches!(
++            kind,
++            FluidKind::FlowingWater | FluidKind::FlowingLava
++        );
++        let default: serde_json::Value =
++            serde_json::from_str(&FluidState::new(kind, 8, false).to_json().ok()?)
++                .ok()?;
++        let mut properties = serde_json::Map::new();
++        if kind != FluidKind::Empty {
++            properties.insert(
++                "falling".into(),
++                serde_json::json!(["true", "false"]),
++            );
++            if flowing {
++                properties.insert(
++                    "level".into(),
++                    serde_json::json!(
++                        (1..=8).map(|i| i.to_string()).collect::<Vec<_>>()
++                    ),
++                );
++            }
++        }
++        entries.insert(
++            id.to_owned(),
++            serde_json::json!({
++                "properties": properties,
++                "default": default,
++            }),
++        );
++    }
++    Some(entries)
++}
++
+ // The engine codec is lenient; preparation metadata must roundtrip exactly.
+ fn decode_exact(value: &serde_json::Value) -> Option<FluidState> {
+     let state = FluidState::from_json(&value.to_string()).ok()?;
+@@ -159,7 +213,20 @@ mod tests {
+                 Some(FluidDefinitionLoadError::Invalid)
+             ));
+         }
+-        let error = load(&serde_json::json!({}), &[]).unwrap_err();
++        // LEC: a preparation predating the export synthesizes the
++        // vanilla definitions; unknown fluids still report Missing.
++        let fluids: Vec<&str> =
++            FluidKind::ALL.iter().map(|k| k.name()).collect();
++        let synthesized = load(&serde_json::json!({}), &fluids).unwrap();
++        assert_eq!(synthesized.len(), 5);
++        assert!(synthesized["minecraft:water"].default.is_source());
++        assert!(!synthesized["minecraft:water"].default.falling());
++        assert_eq!(
++            synthesized["minecraft:flowing_water"].default.amount(),
++            8
++        );
++        assert!(synthesized["minecraft:empty"].properties.is_empty());
++        let error = load(&serde_json::json!({}), &["example:oil"]).unwrap_err();
+         assert!(matches!(
+             error
+                 .get_ref()
+diff --git a/crates/horizon-world/src/level/data/cache.rs b/crates/horizon-world/src/level/data/cache.rs
+index 221fec6..33f2714 100644
+--- a/crates/horizon-world/src/level/data/cache.rs
++++ b/crates/horizon-world/src/level/data/cache.rs
+@@ -27,8 +27,8 @@ use std::{
+ };
+ 
+ const MAGIC: &[u8; 8] = b"HZBEHAV\0";
+-const VERSION: u32 = 6;
+-const FILE_NAME: &str = "behaviours-v6.bin";
++const VERSION: u32 = 7;
++const FILE_NAME: &str = "behaviours-v7.bin";
+ const REGISTRY_MAGIC: &[u8; 8] = b"HZREGIS\0";
+ const REGISTRY_VERSION: u32 = 2;
+ const REGISTRY_FILE_NAME: &str = "registry-v2.bin";
