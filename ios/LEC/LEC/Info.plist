@@ -39,6 +39,17 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>app.lec.launcher.auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>lec-launcher</string>
+			</array>
+		</dict>
+	</array>
 	<key>LECMicrosoftClientID</key>
 	<string></string>
 	<key>UIFileSharingEnabled</key>

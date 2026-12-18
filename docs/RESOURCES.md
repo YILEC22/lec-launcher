@@ -33,7 +33,7 @@
 
 2026-12-17 用户拍板：有正版账号，国内源下载。实现
 `ios/LEC/LEC/ResourceDownloader.swift` + 启动页入口/进度：
-微软设备码登录 → Xbox/XSTS → Minecraft 令牌 → entitlements
+微软官方登录页（应用内 ASWebAuthenticationSession，输账号密码，LEC 不收集密码；OAuth 授权码+PKCE，重定向 lec-launcher://auth 需在 Azure 应用注册里配好）→ Xbox/XSTS → Minecraft 令牌 → entitlements
 所有权验证（无所有权不下载）→ BMCLAPI 国内镜像取版本清单、
 client jar、资产索引与标题子集（lang/font 对象），官方 CDN
 URL 一律改写到镜像；逐文件 SHA-1 校验、Range 断点续传、
@@ -55,7 +55,7 @@ URL 一律改写到镜像；逐文件 SHA-1 校验、Range 断点续传、
 
 可行链路（自写）：
 
-1. **正版验证**：Microsoft 账号 OAuth（设备码流程适合手机）→
+1. **正版验证**：Microsoft 账号 OAuth（应用内微软官方登录页输账号密码，授权码+PKCE，不用设备码，App 不收集密码）→
    Xbox Live / XSTS → Minecraft 服务令牌 → 查游戏所有权
    （entitlements）。无所有权不下载。这是与「国内源无账号下载」
    的根本区别，后者不做。

@@ -1,13 +1,18 @@
+import AuthenticationServices
 import Compression
 import CryptoKit
 import Foundation
 import Security
+import UIKit
 
 /// Online resource download (LEC self-written; idea only from other
 /// iOS launchers, no code copied).
 ///
 /// Boundary, in order:
-/// 1. Microsoft OAuth device-code sign-in -> Xbox Live -> XSTS ->
+/// 1. Microsoft OAuth authorization-code + PKCE sign-in in an
+///    ASWebAuthenticationSession (Microsoft's own page; the user
+///    types account + password there, LEC never sees or collects
+///    the password) -> Xbox Live -> XSTS ->
 ///    Minecraft services token -> entitlements ownership check.
 ///    No ownership, no download.
 /// 2. Only then download from a domestic mirror (BMCLAPI): version
@@ -220,10 +225,10 @@ enum ResourceDownloader {
 
     // MARK: - Top level
 
-    /// `onDeviceCode` shows the sign-in code to the user;
-    /// `onProgress` drives the launcher progress UI.
+    /// `onProgress` drives the launcher progress UI. Sign-in pops
+    /// Microsoft's official page in-app (account + password typed
+    /// there, never collected by LEC).
     static func downloadTitleResources(
-        onDeviceCode: @escaping (String, String) -> Void,
         onProgress: @escaping (Progress) -> Void
     ) async throws {
         guard let clientID = configuredClientID else {
@@ -231,8 +236,7 @@ enum ResourceDownloader {
                 "尚未配置微软应用 ID（LECMicrosoftClientID），无法正版验证")
         }
         onProgress(Progress(stage: "正版验证：微软登录…", fraction: -1))
-        let minecraftToken = try await authenticate(
-            clientID: clientID, onDeviceCode: onDeviceCode)
+        let minecraftToken = try await authenticate(clientID: clientID)
         onProgress(Progress(stage: "正版验证：查游戏所有权…", fraction: -1))
         try await verifyOwnership(minecraftToken: minecraftToken)
 
@@ -364,10 +368,7 @@ enum ResourceDownloader {
 
     // MARK: - Microsoft / Xbox / Minecraft auth
 
-    private static func authenticate(
-        clientID: String,
-        onDeviceCode: @escaping (String, String) -> Void
-    ) async throws -> String {
+    private static func authenticate(clientID: String) async throws -> String {
         let msToken: String
         if let refresh = keychainRead(),
            let refreshed = try? await refreshMicrosoftToken(
@@ -377,8 +378,7 @@ enum ResourceDownloader {
             // Stored token (if any) no longer works: drop it so a
             // failed/cancelled re-login cannot resurrect it later.
             clearStoredLogin()
-            msToken = try await deviceCodeSignIn(
-                clientID: clientID, onDeviceCode: onDeviceCode)
+            msToken = try await webSignIn(clientID: clientID)
         }
         // Xbox Live
         let xbl = try await postJSON(
@@ -418,55 +418,88 @@ enum ResourceDownloader {
         return token
     }
 
-    private static func deviceCodeSignIn(
-        clientID: String,
-        onDeviceCode: @escaping (String, String) -> Void
-    ) async throws -> String {
-        let start = try await postForm(
-            url: "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
-            fields: [
-                "client_id": clientID,
-                "scope": "XboxLive.signin offline_access",
-            ])
-        guard let deviceCode = start["device_code"] as? String,
-              let userCode = start["user_code"] as? String
-        else { throw DownloadError.message("微软设备码获取失败，应用 ID 可能输错，可重新输入后重试") }
-        let interval = (start["interval"] as? NSNumber)?.doubleValue ?? 5
-        onDeviceCode(
-            userCode,
-            (start["verification_uri"] as? String)
-                ?? "https://www.microsoft.com/link")
-        // Poll until the user finishes signing in (or it expires).
-        for _ in 0..<120 {
-            try await Task.sleep(
-                nanoseconds: UInt64(max(interval, 1) * 1_000_000_000))
-            let poll = try await postForm(
-                url: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
-                fields: [
-                    "grant_type":
-                        "urn:ietf:params:oauth:grant-type:device_code",
-                    "client_id": clientID,
-                    "device_code": deviceCode,
-                ], allowErrorJSON: true)
-            if let token = poll["access_token"] as? String {
-                if let refresh = poll["refresh_token"] as? String {
-                    keychainWrite(refresh)
-                }
-                return token
-            }
-            switch poll["error"] as? String {
-            case "authorization_pending", "slow_down": continue
-            default:
-                clearStoredLogin()
-                let detail = poll["error_description"] as? String
-                    ?? poll["error"] as? String ?? "未知错误"
-                throw DownloadError.message(
-                    "微软登录未完成：\(detail)。"
-                    + "可重新登录，或重新输入微软应用 ID 后重试")
-            }
+    /// Redirect URI registered for LEC's Azure app (Mobile and
+    /// desktop applications platform). Must match the app
+    /// registration exactly, or Microsoft refuses the sign-in.
+    private static let redirectURI = "lec-launcher://auth"
+    private static let redirectScheme = "lec-launcher"
+
+    /// In-app Microsoft sign-in: ASWebAuthenticationSession shows
+    /// Microsoft's official page, the user types account + password
+    /// there (LEC never sees or collects the password), OAuth
+    /// authorization code + PKCE returns here. Ephemeral session so
+    /// every sign-in asks for the account again (wrong-account
+    /// retries can actually switch accounts).
+    private static func webSignIn(clientID: String) async throws -> String {
+        let verifier = pkceVerifier()
+        let challenge = Data(SHA256.hash(data: Data(verifier.utf8)))
+            .base64URLEncodedString()
+        let state = UUID().uuidString
+        var components = URLComponents(
+            string: "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize")!
+        components.queryItems = [
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "redirect_uri", value: redirectURI),
+            URLQueryItem(name: "response_mode", value: "query"),
+            URLQueryItem(
+                name: "scope", value: "XboxLive.signin offline_access"),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "prompt", value: "select_account"),
+        ]
+        guard let authorizeURL = components.url else {
+            throw DownloadError.message("微软登录地址生成失败")
         }
-        clearStoredLogin()
-        throw DownloadError.message("微软登录超时，已清除旧登录，可重新登录重试")
+        let callback = try await WebAuthPresenter()
+            .present(url: authorizeURL, scheme: redirectScheme)
+        let items = URLComponents(
+            url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? {
+            items.first(where: { $0.name == name })?.value
+        }
+        if let error = value("error") {
+            clearStoredLogin()
+            let detail = value("error_description") ?? error
+            throw DownloadError.message(
+                "微软登录未完成：\(detail)。"
+                + "可重新登录，或重新输入微软应用 ID 后重试")
+        }
+        guard value("state") == state, let code = value("code") else {
+            clearStoredLogin()
+            throw DownloadError.message(
+                "微软登录回调校验失败，已清除旧登录，可重新登录重试")
+        }
+        let result = try await postForm(
+            url: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+            fields: [
+                "grant_type": "authorization_code",
+                "client_id": clientID,
+                "code": code,
+                "redirect_uri": redirectURI,
+                "code_verifier": verifier,
+                "scope": "XboxLive.signin offline_access",
+            ], allowErrorJSON: true)
+        guard let token = result["access_token"] as? String else {
+            clearStoredLogin()
+            let detail = result["error_description"] as? String
+                ?? result["error"] as? String ?? "未知错误"
+            throw DownloadError.message(
+                "微软登录换令牌失败：\(detail)。"
+                + "应用 ID 或重定向地址 \(redirectURI) 配置不对时"
+                + "会在这里失败，可重新输入应用 ID 后重试")
+        }
+        if let refresh = result["refresh_token"] as? String {
+            keychainWrite(refresh)
+        }
+        return token
+    }
+
+    private static func pkceVerifier() -> String {
+        var bytes = [UInt8](repeating: 0, count: 48)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64URLEncodedString()
     }
 
     private static func refreshMicrosoftToken(
@@ -797,5 +830,72 @@ enum ResourceDownloader {
               let data = item as? Data
         else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+}
+
+
+/// Presents ASWebAuthenticationSession anchored to the key window.
+/// Retained by the caller across the await; cancellation dismisses
+/// the Microsoft sign-in sheet.
+@MainActor
+private final class WebAuthPresenter: NSObject,
+    ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+
+    func present(url: URL, scheme: String) async throws -> URL {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let session = ASWebAuthenticationSession(
+                    url: url, callbackURLScheme: scheme
+                ) { callbackURL, error in
+                    if let callbackURL {
+                        continuation.resume(returning: callbackURL)
+                    } else if let error = error as? ASWebAuthenticationSessionError,
+                              error.code == .canceledLogin {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        continuation.resume(throwing:
+                            ResourceDownloader.DownloadError.message(
+                                "微软登录页未完成："
+                                + (error?.localizedDescription ?? "未知错误")
+                                + "。可重新登录重试"))
+                    }
+                }
+                session.presentationContextProvider = self
+                // Force account + password entry every sign-in, and
+                // let a wrong-account retry really switch accounts.
+                session.prefersEphemeralWebBrowserSession = true
+                self.session = session
+                if !session.start() {
+                    continuation.resume(throwing:
+                        ResourceDownloader.DownloadError.message(
+                            "微软登录页打不开，可重新登录重试"))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.session?.cancel() }
+        }
+    }
+
+    func presentationAnchor(
+        for session: ASWebAuthenticationSession
+    ) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        for scene in scenes {
+            if let window = scene.windows.first(where: { $0.isKeyWindow }) {
+                return window
+            }
+        }
+        return scenes.first?.windows.first ?? ASPresentationAnchor()
+    }
+}
+
+private extension Data {
+    func base64URLEncodedString() -> String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
     }
 }

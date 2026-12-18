@@ -102,7 +102,8 @@ struct AccountPageView: View {
                 Text(model.genuineText).font(.system(size: 15))
                 LECNote(
                     "游玩可以用离线账号；但下载游戏文件前必须先登录微软账号"
-                        + "验证正版所有权，验证后走国内源下载。")
+                        + "验证正版所有权，验证后走国内源下载。登录时弹出微软"
+                        + "官方页面，在里面输入账号和密码，LEC 不收集密码。")
                 LECButton(title: "去版本页登录并下载", filled: true) {
                     selection = 2
                 }
@@ -412,22 +413,11 @@ final class VersionModel: ObservableObject {
     private func runDownload() {
         downloading = true
         downloadFailed = false
-        downloadText = "准备正版验证…"
+        downloadText = "准备正版验证：即将弹出微软官方登录页，输入账号和密码…"
         downloadFraction = nil
         downloadTask = Task {
             do {
                 try await ResourceDownloader.downloadTitleResources(
-                    onDeviceCode: { [weak self] code, uri in
-                        DispatchQueue.main.async {
-                            UIPasteboard.general.string = code
-                            self?.downloadText =
-                                "在浏览器打开 \(uri) 输入代码 \(code)"
-                                + "（已复制），登录你的微软正版账号"
-                            if let url = URL(string: uri) {
-                                UIApplication.shared.open(url)
-                            }
-                        }
-                    },
                     onProgress: { [weak self] progress in
                         DispatchQueue.main.async {
                             self?.downloadText = progress.stage
