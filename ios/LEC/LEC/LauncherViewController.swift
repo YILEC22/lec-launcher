@@ -143,36 +143,81 @@ extension View {
     }
 }
 
-/// Wine-wash + gold-hairline backdrop shared by every page, with
-/// soft wine/gold glows for the glass surfaces to refract.
+/// Deep-black backdrop with soft wine/gold glows for the glass
+/// surfaces to refract, plus slow flowing red/gold lines. One
+/// instance lives behind the whole shell (not per page); the
+/// lines are seven sine strokes redrawn at 30 fps in a Canvas,
+/// and stand still under Reduce Motion.
 struct LECBackdrop: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         ZStack {
             LECStyle.background
             Circle()
-                .fill(LECStyle.wine.opacity(0.85))
+                .fill(LECStyle.wine.opacity(0.7))
                 .frame(width: 340, height: 340)
                 .blur(radius: 90)
                 .offset(x: 150, y: -320)
             Circle()
-                .fill(LECStyle.gold.opacity(0.28))
+                .fill(LECStyle.gold.opacity(0.2))
                 .frame(width: 260, height: 260)
                 .blur(radius: 90)
                 .offset(x: -160, y: 300)
-            Circle()
-                .fill(LECStyle.wine.opacity(0.55))
-                .frame(width: 300, height: 300)
-                .blur(radius: 100)
-                .offset(x: 140, y: 380)
-            VStack(spacing: 0) {
-                Spacer()
-                Rectangle().fill(LECStyle.gold).frame(height: 1)
-                    .padding(.horizontal, 28)
-                Rectangle().fill(LECStyle.wine.opacity(0.35))
-                    .frame(height: 220)
+            if reduceMotion {
+                flowingLines(phase: 0)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) {
+                    context in
+                    flowingLines(
+                        phase: context.date.timeIntervalSinceReferenceDate)
+                }
             }
         }
         .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private func flowingLines(phase: Double) -> some View {
+        Canvas { context, size in
+            for index in 0..<7 {
+                let baseY = size.height * (0.14 + 0.12 * Double(index))
+                let amplitude = 16.0 + 7.0 * Double(index % 3)
+                let wavelength = size.width * (0.9 + 0.18 * Double(index % 4))
+                let speed = 0.35 + 0.07 * Double(index)
+                var path = Path()
+                var x = -20.0
+                while x <= size.width + 20 {
+                    let y = baseY
+                        + sin(x / wavelength * 2 * .pi
+                            + phase * speed + Double(index) * 1.3)
+                        * amplitude
+                        + sin(x / (wavelength * 0.37) * 2 * .pi
+                            - phase * speed * 0.6) * amplitude * 0.3
+                    if x == -20 {
+                        path.move(to: CGPoint(x: x, y: y))
+                    } else {
+                        path.addLine(to: CGPoint(x: x, y: y))
+                    }
+                    x += 12
+                }
+                let isGold = index % 2 == 1
+                let shading = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors: [
+                        (isGold ? LECStyle.gold : LECStyle.wine)
+                            .opacity(0.0),
+                        (isGold ? LECStyle.gold : Color(
+                            red: 0.75, green: 0.16, blue: 0.24))
+                            .opacity(isGold ? 0.55 : 0.7),
+                        LECStyle.gold.opacity(0.0),
+                    ]),
+                    startPoint: CGPoint(x: 0, y: baseY),
+                    endPoint: CGPoint(x: size.width, y: baseY))
+                // Wide faint pass as glow, thin pass as the line.
+                context.stroke(path, with: shading, lineWidth: 5)
+                context.stroke(path, with: shading, lineWidth: 1.2)
+            }
+        }
     }
 }
 
@@ -199,14 +244,13 @@ struct LECPage<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        ZStack {
-            LECBackdrop()
-            ScrollView {
-                VStack(spacing: 14) { content }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 20)
-                    .padding(.bottom, 24)
-            }
+        // The backdrop lives once in LauncherRootView, behind the
+        // tab view, so its animation is not duplicated per page.
+        ScrollView {
+            VStack(spacing: 14) { content }
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
         }
         .foregroundStyle(.white)
     }
@@ -368,8 +412,10 @@ struct LauncherRootView: View {
     @State private var selection = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        ZStack {
+            LECBackdrop()
+            VStack(spacing: 0) {
+                header
             TabView(selection: $selection) {
                 HomePageView(onEnter: onEnter, selection: $selection)
                     .tabItem { Label("主页", systemImage: "house.fill") }
@@ -387,10 +433,10 @@ struct LauncherRootView: View {
                     .tabItem { Label("设置", systemImage: "gearshape.fill") }
                     .tag(4)
             }
-            .tint(LECStyle.gold)
-            .lecTabBar()
+                .tint(LECStyle.gold)
+                .lecTabBar()
+            }
         }
-        .background(LECStyle.background)
         .preferredColorScheme(.dark)
     }
 
