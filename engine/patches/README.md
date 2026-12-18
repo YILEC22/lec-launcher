@@ -147,3 +147,9 @@ wasmtime。实测范围与限制见 docs/IOS_PLATFORM_ANALYSIS.md 的实测一�
   no-resources 窗口（其 exit 在 iOS 是空转标志且被启动页盖住）。
   已验证：0013 之后顺序应用干净（reverse check 通过）；未编译
   上游整仓、未上真机。
+- **0015 Loading 收尾通知**（2026-12-18）：Loading→Game handoff 时经
+  `lec_engine_ready` 通知外壳（启动页盖住引擎窗口，加载完成原先
+  静默无提示）；finish 返回无 game / 失败时立即 `lec_present_error`
+  + boot log，不再静默退出或等 run_client 返回才报错。已验证：
+  0014 之后顺序应用干净（reverse check 通过）；未编译上游整仓、
+  未上真机。

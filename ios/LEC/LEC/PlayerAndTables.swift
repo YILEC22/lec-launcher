@@ -1071,6 +1071,13 @@ enum PreparedRoot {
         return Check(missing: missing, minecraftVersion: version)
     }
 
+    /// One search depth for every recognition path (Documents
+    /// scan, picker bundle, bookmark, launch, diagnostics).
+    /// Scan used to reach one level deeper than launch via its
+    /// per-child importBundle, so a root at depth 5 was
+    /// "已识别完整" yet launch stayed title-only.
+    static let searchDepth = 5
+
     /// THE single complete-root finder. Every recognition path
     /// (Documents scan, picker bundle, launch plan) must go
     /// through here so "scan recognized it" and "launch uses it"
@@ -1104,9 +1111,13 @@ enum PreparedRoot {
             guard depth < maxDepth else { continue }
             let children = (try? fm.contentsOfDirectory(
                 at: url, includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles])) ?? []
-            for child in children.sorted(
-                by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                options: [])) ?? []
+            for child in children.sorted(by: {
+                let aHidden = $0.lastPathComponent.hasPrefix(".")
+                let bHidden = $1.lastPathComponent.hasPrefix(".")
+                if aHidden != bHidden { return !aHidden }
+                return $0.lastPathComponent < $1.lastPathComponent
+            }) {
                 if depth == 0,
                    excludeTopLevel.contains(child.lastPathComponent) {
                     continue
@@ -1181,7 +1192,7 @@ enum LaunchPlan {
 
     static func documentsCompleteRoot() -> (URL, PreparedRoot.Check)? {
         PreparedRoot.findComplete(
-            under: documentsURL(), maxDepth: 4,
+            under: documentsURL(), maxDepth: PreparedRoot.searchDepth,
             excludeTopLevel: ["game", "home"])
     }
 
@@ -1194,7 +1205,7 @@ enum LaunchPlan {
         let documents = documentsURL()
         let children = ((try? fm.contentsOfDirectory(
             at: documents, includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles])) ?? [])
+            options: [])) ?? [])
             .map(\.lastPathComponent)
             .filter { $0 != "game" && $0 != "home" }
             .sorted()
@@ -1213,7 +1224,7 @@ enum LaunchPlan {
         }
         var best: (URL, PreparedRoot.Check)?
         for candidate in PreparedRoot.candidates(
-            under: documents, maxDepth: 4,
+            under: documents, maxDepth: PreparedRoot.searchDepth,
             excludeTopLevel: ["game", "home"]) {
             let check = PreparedRoot.check(candidate)
             if best == nil
@@ -1257,7 +1268,7 @@ enum LaunchPlan {
             // Same finder/depth as every other path: picking the
             // wrapper (horizon-client) must find 26.3 inside it.
             if let (found, check) = PreparedRoot.findComplete(
-                under: bookmark, maxDepth: 4) {
+                under: bookmark, maxDepth: PreparedRoot.searchDepth) {
                 return Plan(
                     root: found, titleOnly: false,
                     source: "自备文件夹", missingForFull: [],

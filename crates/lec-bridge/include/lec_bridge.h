@@ -85,6 +85,8 @@ struct lec_shell_callbacks {
     int (*clipboard_write)(void *context, const char *text);
     /* Present the portrait launcher home inside the run loop. */
     int (*present_launcher)(void *context);
+    /* Engine finished loading, handed off to the game. */
+    void (*engine_ready)(void *context);
 };
 
 /* Launch configuration injected by the shell. Paths absolute UTF-8;
@@ -122,6 +124,8 @@ int lec_app_main(const struct lec_shell_callbacks *callbacks,
                  const struct lec_launch_config *config);
 /* Engine calls on first resumed: present launcher home once. */
 int lec_shell_present_launcher(void);
+/* Engine calls at Loading->game handoff: notify launcher home. */
+int lec_shell_engine_ready(void);
 /* Picker result; NULL path = cancelled. SHELL state only. */
 int lec_shell_provide_resources(const char *path);
 /* Terminal ERROR state + present_error callback. Also records the

@@ -12,6 +12,10 @@ import UniformTypeIdentifiers
 ///
 /// The instance must outlive the process: `context` is an unretained
 /// pointer to it, kept alive by the entry point in main.swift.
+extension Notification.Name {
+    static let lecEngineReady = Notification.Name("lecEngineReady")
+}
+
 final class ShellCallbacks: NSObject {
     static let bookmarkKey = "lec.resourcesFolderBookmark"
 
@@ -51,6 +55,10 @@ final class ShellCallbacks: NSObject {
             },
             present_launcher: { context in
                 ShellCallbacks.from(context).presentLauncher()
+            },
+            engine_ready: { _ in
+                NotificationCenter.default.post(
+                    name: .lecEngineReady, object: nil)
             })
     }
 

@@ -1,0 +1,67 @@
+diff --git a/crates/horizon-threads/src/lib.rs b/crates/horizon-threads/src/lib.rs
+index 4ea0c5a..365d8a4 100644
+--- a/crates/horizon-threads/src/lib.rs
++++ b/crates/horizon-threads/src/lib.rs
+@@ -92,6 +92,22 @@ pub fn lec_present_error(message: &str) {
+     }
+ }
+ 
++/// LEC product shell (iOS): Loading handed off to the game.
++/// The portrait launcher covers the engine window while
++/// resources load, so without this the player sits in the
++/// launcher with no sign loading finished. Symbol lives in
++/// lec-bridge. No-op off iOS.
++pub fn lec_engine_ready() {
++    #[cfg(target_os = "ios")]
++    {
++        unsafe extern "C" {
++            fn lec_shell_engine_ready() -> std::ffi::c_int;
++        }
++        // SAFETY: bridge contract; call on the main thread only.
++        unsafe { lec_shell_engine_ready() };
++    }
++}
++
+ pub fn worker_count() -> usize {
+     static COUNT: OnceLock<usize> = OnceLock::new();
+     *COUNT.get_or_init(|| {
+diff --git a/crates/horizon-client/src/game/runtime/loading_screen.rs b/crates/horizon-client/src/game/runtime/loading_screen.rs
+index 2608e2c..c702a12 100644
+--- a/crates/horizon-client/src/game/runtime/loading_screen.rs
++++ b/crates/horizon-client/src/game/runtime/loading_screen.rs
+@@ -668,9 +668,33 @@ impl ApplicationHandler for App {
+         };
+         match step {
+             Step::Waiting => {}
+-            Step::Ready(game) => *self = App::Ready(game),
+-            Step::Done => event_loop.exit(),
++            Step::Ready(game) => {
++                // LEC patch 0015: the launcher modal covers this
++                // window; tell the shell loading finished instead
++                // of leaving the player guessing.
++                horizon_threads::lec_engine_ready();
++                *self = App::Ready(game);
++            }
++            Step::Done => {
++                // LEC patch 0015: finish() returned no game
++                // (start_game None). Exiting silently left a
++                // dead app; surface it like any terminal error.
++                lec_boot_log("loading finish returned no game");
++                horizon_threads::lec_present_error(
++                    "资源加载完成但未能进入游戏，请关闭 App 后重新打开。",
++                );
++                event_loop.exit();
++            }
+             Step::Failed(e) => {
++                // LEC patch 0015: finish()/loader failure was
++                // stored and exited with nothing shown until
++                // run_client returned (and the launcher covered
++                // the window meanwhile). Present it now; the
++                // bridge also records lec-last-error.txt.
++                lec_boot_log(&format!("loading failed: {e}"));
++                horizon_threads::lec_present_error(&format!(
++                    "资源加载失败：{e}"
++                ));
+                 if let App::Loading(loading) = self {
+                     loading.error = Some(e);
+                 }

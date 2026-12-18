@@ -188,7 +188,13 @@ final class VersionModel: ObservableObject {
         tablesText = DataTablePack.status().summary
         prep = ResourceAssembly.status()
         if !assembling {
-            assemblyText = prep.summary
+            // A complete root needs no assembly inputs; showing
+            // prep.summary here told the user "还差表包/jar/索引"
+            // on the same page that recognized their complete
+            // folder (device 2026-12-18). Complete wins.
+            assemblyText = completeRoot
+                ? "已准备好：完整资源文件夹已识别，重启 App 即完整启动，可进世界。"
+                : prep.summary
         }
     }
 
@@ -348,7 +354,7 @@ final class VersionModel: ObservableObject {
         // will use. (They diverged before: scan saw
         // wrapper/26.3, launch did not.)
         if let (root, _) = PreparedRoot.findComplete(
-            under: documents, maxDepth: 4,
+            under: documents, maxDepth: PreparedRoot.searchDepth,
             excludeTopLevel: ["game", "home"]) {
             if let data = try? root.bookmarkData(
                 options: [], includingResourceValuesForKeys: nil,
@@ -367,12 +373,14 @@ final class VersionModel: ObservableObject {
         }
         let children = (try? fm.contentsOfDirectory(
             at: documents, includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles])) ?? []
+            options: [])) ?? []
         for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             // Internal state, not user-copied materials.
             if child.lastPathComponent == "game"
                 || child.lastPathComponent == "home" { continue }
-            found += importBundle(from: child)
+            found += importBundle(
+                from: child,
+                searchDepth: PreparedRoot.searchDepth - 1)
             // Complete root found: nothing else needed.
             if found.contains(where: { $0.hasPrefix("已识别完整") }) {
                 return found
@@ -446,7 +454,8 @@ final class VersionModel: ObservableObject {
     /// `shallowOnly` checks just this level (Documents itself,
     /// whose internal game/ + home/ subtrees must not be walked).
     nonisolated private static func importBundle(
-        from url: URL, shallowOnly: Bool = false
+        from url: URL, shallowOnly: Bool = false,
+        searchDepth: Int = PreparedRoot.searchDepth
     ) -> [String] {
         let fm = FileManager.default
         var isDir: ObjCBool = false
@@ -463,7 +472,7 @@ final class VersionModel: ObservableObject {
         // Same shared finder as launch (this folder, a nested
         // resources/, or wrappers above the root).
         if let (candidate, _) = PreparedRoot.findComplete(
-            under: url, maxDepth: 4,
+            under: url, maxDepth: searchDepth,
             excludeTopLevel: ["game", "home"]) {
             // Bookmark is best-effort only: a complete root inside
             // Documents is re-detected by LaunchPlan at every
@@ -484,15 +493,20 @@ final class VersionModel: ObservableObject {
             // are scanned as their own entries by the caller.
             let loose = (try? fm.contentsOfDirectory(
                 at: url, includingPropertiesForKeys: [.fileSizeKey],
-                options: [.skipsHiddenFiles]))?
+                options: []))?
                 .filter { !$0.hasDirectoryPath } ?? []
             return importMaterials(fromFiles: loose)
         }
         var files: [URL] = []
         if let walker = fm.enumerator(
             at: url, includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]) {
+            options: []) {
             for case let file as URL in walker {
+                if file.lastPathComponent == ".git"
+                    || file.lastPathComponent == ".svn" {
+                    walker.skipDescendants()
+                    continue
+                }
                 files.append(file)
                 if files.count >= 6000 { break }
             }
@@ -705,7 +719,10 @@ struct VersionPageView: View {
             }
 
             LECCard(title: "进世界准备") {
-                Text(model.prep.checklist).font(.system(size: 15))
+                Text(model.completeRoot
+                    ? "✓ 完整资源文件夹已识别"
+                    : model.prep.checklist)
+                    .font(.system(size: 15))
                 Text(model.assemblyText).font(.system(size: 15))
                 LECButton(title: model.oneTapTitle, filled: true) {
                     model.oneTap()

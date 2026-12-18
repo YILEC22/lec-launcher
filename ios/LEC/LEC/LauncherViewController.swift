@@ -634,6 +634,7 @@ struct HomePageView: View {
     @State private var resourceText = ""
     @State private var tablesText = ""
     @State private var worldsText = ""
+    @State private var engineReady = false
     @State private var alert: LECAlert?
 
     var body: some View {
@@ -660,6 +661,11 @@ struct HomePageView: View {
                         .foregroundStyle(LECStyle.danger)
                 }
                 Text(modeText).font(.system(size: 15))
+                if engineReady {
+                    Text("✓ 资源加载完成，点「进入游戏」")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(LECStyle.gold)
+                }
                 Text(profileText).font(.system(size: 15))
                 Text(resourceText).font(.system(size: 15))
                 Text(tablesText).font(.system(size: 15))
@@ -697,6 +703,10 @@ struct HomePageView: View {
             }
         }
         .onAppear(perform: refresh)
+        .onReceive(
+            NotificationCenter.default.publisher(
+                for: .lecEngineReady)
+        ) { _ in engineReady = true }
         .lecAlert($alert)
     }
 

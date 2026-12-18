@@ -129,6 +129,11 @@ pub struct LecShellCallbacks {
     /// run loop (appended for the product shell; may be null in an
     /// older table, checked via struct_size by the caller side).
     pub present_launcher: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    /// Engine finished loading and handed off to the game
+    /// (appended 2026-12-18): the launcher home, which covers
+    /// the engine window while resources load, must not sit
+    /// silent about readiness. May be null.
+    pub engine_ready: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 
 // The table holds raw pointers; it is only ever touched on the main
@@ -904,6 +909,26 @@ pub extern "C" fn lec_shell_present_launcher() -> c_int {
     result
 }
 
+/// Called by the engine patch when Loading hands off to the
+/// game: tell the shell so the launcher home can say resources
+/// are loaded instead of leaving the player guessing behind
+/// the modal. Once only; main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn lec_shell_engine_ready() -> c_int {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static READY: AtomicBool = AtomicBool::new(false);
+    if READY.swap(true, Ordering::Relaxed) {
+        return status::OK;
+    }
+    boot_log::line("engine ready: loading handed off to game");
+    let (ready, context) = callback_parts(|cb| (cb.engine_ready, cb.context));
+    if let Some(ready) = ready {
+        // SAFETY: callback contract; main thread (event loop).
+        unsafe { ready(context) };
+    }
+    status::OK
+}
+
 /// Assembly progress callback: `fraction` 0..=1 for progress, -1
 /// for a log line (`message` non-null). Called on the assembling
 /// thread; the shell hops to the main queue for UI.
@@ -1324,6 +1349,7 @@ mod tests {
             clipboard_read: None,
             clipboard_write: None,
             present_launcher: None,
+            engine_ready: None,
         }
     }
 
