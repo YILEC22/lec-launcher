@@ -127,7 +127,7 @@ struct AccountPageView: View {
 // MARK: - 版本与资源
 
 enum VersionPickerPurpose: String, Identifiable {
-    case resources, tables, ownJar, ownIndex
+    case resources, tables, ownJar, ownIndex, bundle
     var id: String { rawValue }
 
     var types: [UTType] {
@@ -137,6 +137,7 @@ enum VersionPickerPurpose: String, Identifiable {
         case .ownJar:
             return [UTType(filenameExtension: "jar") ?? .data]
         case .ownIndex: return [.json]
+        case .bundle: return [.folder, .zip]
         }
     }
 }
@@ -153,6 +154,7 @@ final class VersionModel: ObservableObject {
     @Published var picker: VersionPickerPurpose?
     @Published var askingClientID = false
     @Published var draftClientID = ""
+    @Published var prep = ResourceAssembly.status()
     @Published var downloading = false
     @Published var downloadFailed = false
     private var downloadTask: Task<Void, Never>?
@@ -161,8 +163,9 @@ final class VersionModel: ObservableObject {
     func refresh() {
         resourceText = ResourceStatus.summary()
         tablesText = DataTablePack.status().summary
+        prep = ResourceAssembly.status()
         if !assembling {
-            assemblyText = ResourceAssembly.status().summary
+            assemblyText = prep.summary
         }
     }
 
@@ -171,6 +174,18 @@ final class VersionModel: ObservableObject {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         switch purpose {
+        case .bundle:
+            let found = importBundle(from: url)
+            refresh()
+            if found.isEmpty {
+                alert = LECAlert(
+                    title: "没认出材料",
+                    message: "这个文件夹/压缩包里没找到数据表包、"
+                        + "client jar 或资产索引。把它们放进同一个"
+                        + "文件夹再选一次，或用下方高级入口逐个导入。")
+            } else {
+                continuePrep(imported: found)
+            }
         case .resources:
             if let data = try? url.bookmarkData(
                 options: [], includingResourceValuesForKeys: nil,
@@ -187,7 +202,7 @@ final class VersionModel: ObservableObject {
                 let summary = try ResourceDownloader
                     .importOwnClientJar(from: url)
                 refresh()
-                alert = LECAlert(title: "导入完成", message: summary)
+                continuePrep(imported: [summary])
             } catch {
                 alert = LECAlert(
                     title: "导入失败", message: error.localizedDescription)
@@ -197,7 +212,7 @@ final class VersionModel: ObservableObject {
                 let summary = try ResourceDownloader
                     .importOwnAssetIndex(from: url)
                 refresh()
-                alert = LECAlert(title: "导入完成", message: summary)
+                continuePrep(imported: [summary])
             } catch {
                 alert = LECAlert(
                     title: "导入失败", message: error.localizedDescription)
@@ -206,12 +221,136 @@ final class VersionModel: ObservableObject {
             do {
                 let result = try DataTablePack.importPack(from: url)
                 refresh()
-                alert = LECAlert(title: "导入完成", message: result.summary)
+                continuePrep(imported: [result.summary])
             } catch {
                 alert = LECAlert(
                     title: "导入失败", message: error.localizedDescription)
             }
         }
+    }
+
+    /// Single entry: judge what's missing and do the next step.
+    func oneTap() {
+        refresh()
+        if prep.assembled {
+            alert = LECAlert(
+                title: "已准备好",
+                message: "完整资源已组装。重启 App 后完整启动，可进世界。")
+        } else if prep.ready {
+            startAssembly()
+        } else if prep.mismatch {
+            picker = .bundle
+        } else {
+            picker = .bundle
+        }
+    }
+
+    var oneTapTitle: String {
+        if prep.assembled { return "✓ 已准备好，重启 App 进世界" }
+        if prep.ready { return "一键组装完整资源" }
+        return "一键准备进世界（选材料文件夹）"
+    }
+
+    /// After any import/download: assemble automatically when
+    /// complete; otherwise guide straight to the next missing
+    /// file picker so the user never hunts for buttons.
+    func continuePrep(imported: [String]) {
+        refresh()
+        if prep.assembled {
+            alert = LECAlert(
+                title: "已准备好",
+                message: imported.joined(separator: "\n")
+                    + "\n重启 App 后完整启动，可进世界。")
+            return
+        }
+        if prep.ready {
+            assemblyText = "材料齐全，自动组装中…"
+            startAssembly()
+            return
+        }
+        let next: VersionPickerPurpose = !prep.hasPack
+            ? .tables : (!prep.hasJar ? .ownJar : .ownIndex)
+        let need = !prep.hasPack ? "数据表包（zip 或文件夹）"
+            : (!prep.hasJar ? "client jar" : "资产索引 json")
+        assemblyText = imported.joined(separator: "；")
+            + "。还差\(need)，接着选它；材料齐了会自动组装。"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.picker = next
+        }
+    }
+
+    /// Scan one picked folder/zip and import every recognized
+    /// material inside: complete root, table pack, jar, index.
+    private func importBundle(from url: URL) -> [String] {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            return []
+        }
+        if !isDir.boolValue {
+            if let result = try? DataTablePack.importPack(from: url) {
+                return [result.summary]
+            }
+            return []
+        }
+        // A complete prepared root needs no assembly at all.
+        let root = ResourceRoot.detect(under: url)
+        if PreparedRoot.check(root).isComplete,
+           let data = try? url.bookmarkData(
+               options: [], includingResourceValuesForKeys: nil,
+               relativeTo: nil) {
+            UserDefaults.standard.set(
+                data, forKey: ResourceStatus.bookmarkKey)
+            return ["已识别完整资源文件夹，重启 App 即完整启动"]
+        }
+        var files: [URL] = []
+        if let walker = fm.enumerator(
+            at: url, includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]) {
+            for case let file as URL in walker {
+                files.append(file)
+                if files.count >= 3000 { break }
+            }
+        }
+        var found: [String] = []
+        // Table pack: folder holding horizon-facts.json, else zip.
+        if let facts = files.first(where: {
+            $0.lastPathComponent == "horizon-facts.json" }),
+           let result = try? DataTablePack.importPack(
+               from: facts.deletingLastPathComponent()) {
+            found.append(result.summary)
+        } else {
+            for zip in files where zip.pathExtension.lowercased() == "zip" {
+                if let result = try? DataTablePack.importPack(from: zip) {
+                    found.append(result.summary)
+                    break
+                }
+            }
+        }
+        // Largest jar wins (the client jar dwarfs library jars).
+        let jars = files.filter {
+            $0.pathExtension.lowercased() == "jar"
+        }.sorted {
+            let a = (try? $0.resourceValues(forKeys: [.fileSizeKey]))?
+                .fileSize ?? 0
+            let b = (try? $1.resourceValues(forKeys: [.fileSizeKey]))?
+                .fileSize ?? 0
+            return a > b
+        }
+        if let jar = jars.first,
+           let summary = try? ResourceDownloader
+               .importOwnClientJar(from: jar) {
+            found.append(summary)
+        }
+        for json in files where json.pathExtension.lowercased() == "json"
+            && json.lastPathComponent != "horizon-facts.json" {
+            if let summary = try? ResourceDownloader
+                .importOwnAssetIndex(from: json) {
+                found.append(summary)
+                break
+            }
+        }
+        return found
     }
 
     func startDownload() {
@@ -300,10 +439,9 @@ final class VersionModel: ObservableObject {
                 downloading = false
                 downloadFraction = nil
                 downloadFailed = false
-                downloadText =
-                    "下载完成，jar/索引已保留。重启 App 后真标题；"
-                    + "导入表包后可在下方组装完整资源。"
+                downloadText = "下载完成，jar/索引已保留。"
                 refresh()
+                continuePrep(imported: ["正版下载完成"])
             } catch is CancellationError {
                 downloading = false
                 downloadFraction = nil
@@ -371,6 +509,23 @@ struct VersionPageView: View {
                     .font(.system(size: 15))
             }
 
+            LECCard(title: "进世界准备") {
+                Text(model.prep.checklist).font(.system(size: 15))
+                Text(model.assemblyText).font(.system(size: 15))
+                LECButton(title: model.oneTapTitle, filled: true) {
+                    model.oneTap()
+                }
+                if let fraction = model.assemblyFraction {
+                    ProgressView(value: fraction).tint(LECStyle.gold)
+                }
+                LECNote(
+                    "把材料（数据表包、client jar、资产索引，或整棵"
+                        + "完整资源文件夹）放进同一个文件夹选一次，"
+                        + "App 自动识别导入；缺哪样会自动接着让你选，"
+                        + "齐了自动组装。有正版也可先在下方登录下载，"
+                        + "下载完同样自动组装。")
+            }
+
             LECCard(title: "游戏资源") {
                 Text(model.resourceText).font(.system(size: 15))
                 LECButton(
@@ -407,7 +562,7 @@ struct VersionPageView: View {
                         + "（引擎一次进程只启动一次）。")
             }
 
-            LECCard(title: "数据表（进世界准备）") {
+            LECCard(title: "高级：逐个导入数据表") {
                 Text(model.tablesText).font(.system(size: 15))
                 LECButton(title: "导入自备数据表包（zip 或文件夹）") {
                     model.picker = .tables
@@ -419,7 +574,7 @@ struct VersionPageView: View {
                         + "App 与仓库都不内置游戏文件和表内容。")
             }
 
-            LECCard(title: "组装完整资源（进世界）") {
+            LECCard(title: "高级：逐个导入并手动组装") {
                 Text(model.assemblyText).font(.system(size: 15))
                 LECButton(title: "导入自备 client jar") {
                     model.picker = .ownJar

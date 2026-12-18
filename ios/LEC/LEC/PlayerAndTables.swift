@@ -1148,6 +1148,18 @@ enum ResourceAssembly {
     struct Status {
         var ready: Bool
         var summary: String
+        var hasPack = false
+        var hasJar = false
+        var hasIndex = false
+        var assembled = false
+        var mismatch = false
+        /// Plain-language checklist for the one-tap card.
+        var checklist: String {
+            func mark(_ ok: Bool) -> String { ok ? "✓" : "○" }
+            return "\(mark(hasJar && hasIndex)) 游戏文件（jar+索引）  "
+                + "\(mark(hasPack)) 数据表  "
+                + "\(mark(assembled)) 组装完成"
+        }
     }
 
     private struct Inputs {
@@ -1187,6 +1199,15 @@ enum ResourceAssembly {
 
     static func status() -> Status {
         let (resolvedInputs, missing) = inputs()
+        let fm = FileManager.default
+        let retained = ResourceDownloader.retainedInputs()
+        var flags = Status(ready: false, summary: "")
+        flags.hasPack = fm.fileExists(
+            atPath: DataTablePack.retainedPackURL().path)
+        flags.hasJar = retained.jar != nil
+        flags.hasIndex = retained.index != nil
+        flags.assembled = PreparedRoot.check(
+            PreparedRoot.preparedURL()).isComplete
         let pack = DataTablePack.packIndex()
         var versionLine = ""
         if let packVersion = pack?.minecraft {
@@ -1199,28 +1220,22 @@ enum ResourceAssembly {
         if let inputs = resolvedInputs, let pack, let pinned = pack.clientSHA256,
            let actual = inputs.jarSHA256,
            pinned.lowercased() != actual.lowercased() {
-            return Status(
-                ready: false,
-                summary: "组装不可用：版本对不上（\(versionLine)）。"
+            flags.mismatch = true
+            flags.summary = "组装不可用：版本对不上（\(versionLine)）。"
                     + "表包钉死的 client jar 与已备 jar 的 SHA-256 不同，"
-                    + "需备齐与表包同版本的 jar 或换同版本表包。")
+                + "需备齐与表包同版本的 jar 或换同版本表包。"
+            return flags
         }
         guard resolvedInputs != nil else {
-            return Status(
-                ready: false,
-                summary: "组装还差：" + missing.joined(separator: "、")
-                    + (versionLine.isEmpty ? "" : "（\(versionLine)）"))
+            flags.summary = "还差：" + missing.joined(separator: "、")
+                + (versionLine.isEmpty ? "" : "（\(versionLine)）")
+            return flags
         }
-        if PreparedRoot.check(PreparedRoot.preparedURL()).isComplete {
-            return Status(
-                ready: true,
-                summary: "已组装完整资源根（\(versionLine)），重启 App 即完整启动；"
-                    + "可重新组装覆盖。")
-        }
-        return Status(
-            ready: true,
-            summary: "组装输入齐全（\(versionLine)），点组装生成完整资源根，"
-                + "重启 App 后完整启动。")
+        flags.ready = true
+        flags.summary = flags.assembled
+            ? "已准备好（\(versionLine)），重启 App 即完整启动，可进世界。"
+            : "材料齐全（\(versionLine)），将自动组装。"
+        return flags
     }
 
     private final class ProgressBox {
