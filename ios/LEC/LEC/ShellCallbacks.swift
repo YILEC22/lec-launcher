@@ -60,11 +60,20 @@ final class ShellCallbacks: NSObject {
     }
 
     private var presenter: UIViewController? {
-        UIApplication.shared.connectedScenes
+        // Topmost, not just root: the launcher is a full-screen
+        // modal over the winit window, and presenting from root
+        // while it is up silently does nothing.
+        let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
-            .first { $0.isKeyWindow }?
-            .rootViewController
+        guard var top = (windows.first { $0.isKeyWindow }
+            ?? windows.first)?.rootViewController
+        else { return nil }
+        while let presented = top.presentedViewController,
+              !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
     }
 
     private func presentResourcePicker() -> Int32 {

@@ -391,6 +391,7 @@ extension View {
 /// window, so walk the presented chain to its top.
 enum DocumentPickerPresenter {
     private static var activeDelegate: Delegate?
+    private static var activePicker: UIDocumentPickerViewController?
 
     @MainActor
     static func present(
@@ -406,10 +407,16 @@ enum DocumentPickerPresenter {
         let picker = UIDocumentPickerViewController(
             forOpeningContentTypes: types)
         picker.allowsMultipleSelection = false
-        picker.modalPresentationStyle = .fullScreen
+        // Default presentation style, as in Apple's directory-picker
+        // sample. Forcing .fullScreen left the picker's 打开 button
+        // inert on device (picker shown, tap did nothing, delegate
+        // never called).
         let delegate = Delegate(onPick: onPick, onCancel: onCancel)
         picker.delegate = delegate
+        // Retain picker and delegate until the callback has run:
+        // UIDocumentPickerViewController.delegate is weak.
         activeDelegate = delegate
+        activePicker = picker
         presenter.present(picker, animated: true)
     }
 
@@ -463,10 +470,14 @@ enum DocumentPickerPresenter {
             _ controller: UIDocumentPickerViewController,
             then action: @escaping () -> Void
         ) {
-            DocumentPickerPresenter.activeDelegate = nil
             controller.dismiss(animated: true) {
                 DispatchQueue.main.asyncAfter(
-                    deadline: .now() + 0.35, execute: action)
+                    deadline: .now() + 0.35
+                ) {
+                    action()
+                    DocumentPickerPresenter.activeDelegate = nil
+                    DocumentPickerPresenter.activePicker = nil
+                }
             }
         }
     }

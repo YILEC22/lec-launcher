@@ -139,12 +139,18 @@ enum VersionPickerPurpose: String, Identifiable {
 
     var types: [UTType] {
         switch self {
+        // Never mix .folder with file types: the picker then runs
+        // in file mode, folders only navigate, and tapping 打开
+        // inside a folder does nothing (delegate never called) —
+        // seen on device. Folder-only is Apple's documented form
+        // for directory selection; a zip inside the chosen folder
+        // is still found by the bundle scan / pack import.
         case .resources: return [.folder]
-        case .tables: return [.folder, .zip]
+        case .tables: return [.folder]
         case .ownJar:
             return [UTType(filenameExtension: "jar") ?? .data]
         case .ownIndex: return [.json]
-        case .bundle: return [.folder, .zip]
+        case .bundle: return [.folder]
         }
     }
 }
@@ -575,7 +581,7 @@ struct VersionPageView: View {
 
             LECCard(title: "高级：逐个导入数据表") {
                 Text(model.tablesText).font(.system(size: 15))
-                LECButton(title: "导入自备数据表包（zip 或文件夹）") {
+                LECButton(title: "导入自备数据表包（选所在文件夹）") {
                     model.presentPicker(.tables)
                 }
                 LECNote(
