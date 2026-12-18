@@ -399,6 +399,14 @@ enum DocumentPickerPresenter {
         onPick: @escaping (URL) -> Void,
         onCancel: @escaping () -> Void
     ) {
+        // A picker dismissed by swipe may never call the cancel
+        // delegate; don't let a stale delegate block every later
+        // tap forever. Recover if it is no longer on screen.
+        if let active = activePicker, active.view.window == nil,
+           !active.isBeingPresented {
+            activeDelegate = nil
+            activePicker = nil
+        }
         guard activeDelegate == nil else { return }
         guard let presenter = topmostViewController() else {
             onCancel()
@@ -417,6 +425,8 @@ enum DocumentPickerPresenter {
         // UIDocumentPickerViewController.delegate is weak.
         activeDelegate = delegate
         activePicker = picker
+        // Swipe-dismiss must also release the delegate (below).
+        picker.presentationController?.delegate = delegate
         presenter.present(picker, animated: true)
     }
 
@@ -435,9 +445,12 @@ enum DocumentPickerPresenter {
         return top
     }
 
-    final class Delegate: NSObject, UIDocumentPickerDelegate {
+    final class Delegate: NSObject, UIDocumentPickerDelegate,
+        UIAdaptivePresentationControllerDelegate
+    {
         private let onPick: (URL) -> Void
         private let onCancel: () -> Void
+        private var finished = false
         init(onPick: @escaping (URL) -> Void,
              onCancel: @escaping () -> Void) {
             self.onPick = onPick
@@ -463,6 +476,17 @@ enum DocumentPickerPresenter {
             finish(controller) { self.onCancel() }
         }
 
+        /// Swipe-dismiss: system may skip documentPickerWasCancelled.
+        func presentationControllerDidDismiss(
+            _ presentationController: UIPresentationController
+        ) {
+            guard !finished else { return }
+            finished = true
+            onCancel()
+            DocumentPickerPresenter.activeDelegate = nil
+            DocumentPickerPresenter.activePicker = nil
+        }
+
         /// Dismiss first, then run the callback, so a follow-up
         /// alert / chained picker is not swallowed by the
         /// picker's own dismissal.
@@ -470,6 +494,8 @@ enum DocumentPickerPresenter {
             _ controller: UIDocumentPickerViewController,
             then action: @escaping () -> Void
         ) {
+            guard !finished else { return }
+            finished = true
             controller.dismiss(animated: true) {
                 DispatchQueue.main.asyncAfter(
                     deadline: .now() + 0.35

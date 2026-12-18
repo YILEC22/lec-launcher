@@ -171,6 +171,11 @@ final class VersionModel: ObservableObject {
     @Published var downloadFailed = false
     private var downloadTask: Task<Void, Never>?
     private var assembling = false
+    @Published var scanning = false
+    /// Auto-scan Documents once per launch (version page appear);
+    /// manual scan is always available. Re-importing the same jar
+    /// on every page visit would recopy tens of MB for nothing.
+    private static var autoScanned = false
 
     func refresh() {
         resourceText = ResourceStatus.summary()
@@ -193,7 +198,7 @@ final class VersionModel: ObservableObject {
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         switch purpose {
         case .bundle:
-            let found = importBundle(from: url)
+            let found = Self.importBundle(from: url)
             refresh()
             if found.isEmpty {
                 alert = LECAlert(
@@ -254,6 +259,11 @@ final class VersionModel: ObservableObject {
     }
 
     /// Single entry: judge what's missing and do the next step.
+    /// Primary path needs NO document picker (its 打开 button is
+    /// inert on device for folders inside other apps' containers):
+    /// the user copies materials into LEC's own folder in the
+    /// Files app (我的 iPhone → LEC, file sharing is on) and this
+    /// scans the app Documents directory recursively.
     func oneTap() {
         refresh()
         if prep.assembled {
@@ -262,24 +272,99 @@ final class VersionModel: ObservableObject {
                 message: "完整资源已组装。重启 App 后完整启动，可进世界。")
         } else if prep.ready {
             startAssembly()
-        } else if prep.mismatch {
-            presentPicker(.bundle)
         } else {
-            presentPicker(.bundle)
+            scanDocuments()
         }
     }
 
     var oneTapTitle: String {
+        if scanning { return "正在扫描 LEC 文件夹…" }
         if prep.assembled { return "✓ 已准备好，重启 App 进世界" }
         if prep.ready { return "一键组装完整资源" }
-        return "一键准备进世界（选材料文件夹）"
+        return "扫描 LEC 文件夹里的材料"
+    }
+
+    /// Scan app Documents (visible in Files as 我的 iPhone → LEC)
+    /// for materials the user copied in, import everything
+    /// recognized, then assemble / report what's still missing.
+    /// Internal dirs (game/, home/) are excluded so retained
+    /// inputs and the assembled root are never re-imported.
+    func scanDocuments(auto: Bool = false) {
+        guard !scanning, !assembling else { return }
+        if auto {
+            guard !Self.autoScanned else { return }
+            Self.autoScanned = true
+            refresh()
+            if prep.assembled || prep.ready { return }
+        }
+        scanning = true
+        assemblyText = "正在扫描 LEC 文件夹里的材料…"
+        Task {
+            // Detached inner task captures nothing; outer task
+            // inherits the main actor for UI updates.
+            let found = await Task.detached(priority: .userInitiated) {
+                Self.scanDocumentsForMaterials()
+            }.value
+            scanning = false
+            refresh()
+            if found.isEmpty {
+                if !auto {
+                    alert = LECAlert(
+                        title: "LEC 文件夹里没认出材料",
+                        message: "打开「文件」App → 我的 iPhone → LEC，"
+                            + "把材料文件夹（数据表包、client jar、"
+                            + "资产索引，或整棵完整资源文件夹）"
+                            + "拷进去，再回来点「扫描 LEC 文件夹"
+                            + "里的材料」。不用点选择器的「打开」。")
+                } else {
+                    assemblyText = prep.summary
+                }
+            } else {
+                continuePrep(imported: found, chainPicker: false)
+            }
+        }
+    }
+
+    nonisolated private static func scanDocumentsForMaterials() -> [String] {
+        let fm = FileManager.default
+        let documents = fm.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+        // Materials may sit directly in Documents.
+        var found = importBundle(from: documents, shallowOnly: true)
+        if found.contains(where: { $0.hasPrefix("已识别完整") }) {
+            return found
+        }
+        let children = (try? fm.contentsOfDirectory(
+            at: documents, includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles])) ?? []
+        for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            // Internal state, not user-copied materials.
+            if child.lastPathComponent == "game"
+                || child.lastPathComponent == "home" { continue }
+            found += importBundle(from: child)
+            // Complete root found: nothing else needed.
+            if found.contains(where: { $0.hasPrefix("已识别完整") }) {
+                return found
+            }
+        }
+        return found
     }
 
     /// After any import/download: assemble automatically when
     /// complete; otherwise guide straight to the next missing
     /// file picker so the user never hunts for buttons.
-    func continuePrep(imported: [String]) {
+    func continuePrep(imported: [String], chainPicker: Bool = true) {
         refresh()
+        // A complete root (picked or scanned in Documents) needs
+        // no assembly even though prep.assembled (on-device
+        // assembly output) is still false.
+        if !LaunchPlan.current().titleOnly {
+            alert = LECAlert(
+                title: "已准备好",
+                message: imported.joined(separator: "\n")
+                    + "\n重启 App 后完整启动，可进世界。")
+            return
+        }
         if prep.assembled {
             alert = LECAlert(
                 title: "已准备好",
@@ -296,16 +381,36 @@ final class VersionModel: ObservableObject {
             ? .tables : (!prep.hasJar ? .ownJar : .ownIndex)
         let need = !prep.hasPack ? "数据表包（zip 或文件夹）"
             : (!prep.hasJar ? "client jar" : "资产索引 json")
-        assemblyText = imported.joined(separator: "；")
-            + "。还差\(need)，接着选它；材料齐了会自动组装。"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            self?.presentPicker(next)
+        if chainPicker {
+            assemblyText = imported.joined(separator: "；")
+                + "。还差\(need)，接着选它；材料齐了会自动组装。"
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + 0.8) { [weak self] in
+                self?.presentPicker(next)
+            }
+        } else {
+            // Scan path: never bounce into the picker. Tell the
+            // user exactly what to copy into the LEC folder.
+            assemblyText = imported.joined(separator: "；")
+                + "。还差\(need)。"
+            alert = LECAlert(
+                title: "还差\(need)",
+                message: imported.joined(separator: "\n")
+                    + "\n把\(need)拷进「文件」App → 我的 iPhone → LEC，"
+                    + "再点「扫描 LEC 文件夹里的材料」，"
+                    + "齐了会自动组装。")
         }
     }
 
-    /// Scan one picked folder/zip and import every recognized
-    /// material inside: complete root, table pack, jar, index.
-    private func importBundle(from url: URL) -> [String] {
+    /// Scan one folder/zip and import every recognized material
+    /// inside: complete root, table pack, jar, index. Static +
+    /// nonisolated so the Documents scan can run off the main
+    /// actor (jar copy / pack validation must not freeze the UI).
+    /// `shallowOnly` checks just this level (Documents itself,
+    /// whose internal game/ + home/ subtrees must not be walked).
+    nonisolated private static func importBundle(
+        from url: URL, shallowOnly: Bool = false
+    ) -> [String] {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else {
@@ -317,15 +422,39 @@ final class VersionModel: ObservableObject {
             }
             return []
         }
-        // A complete prepared root needs no assembly at all.
-        let root = ResourceRoot.detect(under: url)
-        if PreparedRoot.check(root).isComplete,
-           let data = try? url.bookmarkData(
-               options: [], includingResourceValuesForKeys: nil,
-               relativeTo: nil) {
-            UserDefaults.standard.set(
-                data, forKey: ResourceStatus.bookmarkKey)
-            return ["已识别完整资源文件夹，重启 App 即完整启动"]
+        // A complete prepared root needs no assembly at all. It
+        // may be this folder, a nested resources/, or one level
+        // down (user copied the root folder into Documents).
+        var candidates = [url, ResourceRoot.detect(under: url)]
+        if let children = try? fm.contentsOfDirectory(
+            at: url, includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]) {
+            for child in children where child.lastPathComponent != "game"
+                && child.lastPathComponent != "home" {
+                candidates.append(child)
+                candidates.append(ResourceRoot.detect(under: child))
+            }
+        }
+        for candidate in candidates
+        where PreparedRoot.check(candidate).isComplete {
+            if let data = try? candidate.bookmarkData(
+                options: [], includingResourceValuesForKeys: nil,
+                relativeTo: nil) {
+                UserDefaults.standard.set(
+                    data, forKey: ResourceStatus.bookmarkKey)
+                return ["已识别完整资源文件夹「"
+                    + candidate.lastPathComponent
+                    + "」，重启 App 即完整启动"]
+            }
+        }
+        if shallowOnly {
+            // Only loose material files at this level; subfolders
+            // are scanned as their own entries by the caller.
+            let loose = (try? fm.contentsOfDirectory(
+                at: url, includingPropertiesForKeys: [.fileSizeKey],
+                options: [.skipsHiddenFiles]))?
+                .filter { !$0.hasDirectoryPath } ?? []
+            return importMaterials(fromFiles: loose)
         }
         var files: [URL] = []
         if let walker = fm.enumerator(
@@ -333,9 +462,17 @@ final class VersionModel: ObservableObject {
             options: [.skipsHiddenFiles]) {
             for case let file as URL in walker {
                 files.append(file)
-                if files.count >= 3000 { break }
+                if files.count >= 6000 { break }
             }
         }
+        return importMaterials(fromFiles: files)
+    }
+
+    /// Import table pack / largest jar / asset index from a flat
+    /// file list (recursive walk or one shallow level).
+    nonisolated private static func importMaterials(
+        fromFiles files: [URL]
+    ) -> [String] {
         var found: [String] = []
         // Table pack: folder holding horizon-facts.json, else zip.
         if let facts = files.first(where: {
@@ -384,8 +521,8 @@ final class VersionModel: ObservableObject {
             // that is developer plumbing, bundled once by LEC.
             // Until then, point at the path that works today.
             downloadFailed = false
-            downloadText = "正版登录还没开通，先用上方「进世界准备」"
-                + "选自备材料文件夹，离线账号就能进世界。"
+            downloadText = "正版登录还没开通，先把自备材料拷进"
+                + "「文件」App 的 LEC 文件夹再扫描，离线账号就能进世界。"
             return
         }
         runDownload()
@@ -541,12 +678,15 @@ struct VersionPageView: View {
                 if let fraction = model.assemblyFraction {
                     ProgressView(value: fraction).tint(LECStyle.gold)
                 }
+                LECButton(title: "选材料文件夹（选择器，备用）") {
+                    model.presentPicker(.bundle)
+                }
                 LECNote(
-                    "把材料（数据表包、client jar、资产索引，或整棵"
-                        + "完整资源文件夹）放进同一个文件夹选一次，"
-                        + "App 自动识别导入；缺哪样会自动接着让你选，"
-                        + "齐了自动组装。有正版也可先在下方登录下载，"
-                        + "下载完同样自动组装。")
+                    "不用选择器：打开「文件」App → 我的 iPhone → LEC，"
+                        + "把材料文件夹（数据表包、client jar、资产索引，"
+                        + "或整棵完整资源文件夹）拷进 LEC，回来点上方"
+                        + "「扫描」即可，App 自动识别导入，齐了自动组装。"
+                        + "打开本页时也会自动扫描一次。")
             }
 
             LECCard(title: "游戏资源") {
@@ -616,7 +756,10 @@ struct VersionPageView: View {
                         + "即完整启动。声音资产未下载，组装时跳过（音频未开）。")
             }
         }
-        .onAppear { model.refresh() }
+        .onAppear {
+            model.refresh()
+            model.scanDocuments(auto: true)
+        }
         .lecAlert($model.alert)
         .alert("微软应用 ID", isPresented: $model.askingClientID) {
             TextField("client ID", text: $model.draftClientID)
