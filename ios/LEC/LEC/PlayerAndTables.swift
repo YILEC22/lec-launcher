@@ -1039,6 +1039,38 @@ enum LaunchPlan {
         }
     }
 
+    /// Complete root copied into the app's own Documents (Files →
+    /// 我的 iPhone → LEC), found by scanning at launch. This must
+    /// NOT depend on a bookmark: a bookmark to a folder inside
+    /// our own container can fail to resolve / start security-
+    /// scoped access, which silently dropped a recognized
+    /// complete root back to title-only after restart (device
+    /// 2026-12-18, root "26.3"). Candidates: Documents itself,
+    /// each child folder, and a nested resources/ under a child.
+    /// Internal game/ + home/ are excluded.
+    static func documentsCompleteRoot() -> (URL, PreparedRoot.Check)? {
+        let fm = FileManager.default
+        let documents = fm.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+        var candidates = [documents]
+        let children = (try? fm.contentsOfDirectory(
+            at: documents, includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles])) ?? []
+        for child in children.sorted(
+            by: { $0.lastPathComponent < $1.lastPathComponent })
+        where child.lastPathComponent != "game"
+            && child.lastPathComponent != "home"
+            && child.hasDirectoryPath {
+            candidates.append(child)
+            candidates.append(ResourceRoot.detect(under: child))
+        }
+        for candidate in candidates {
+            let check = PreparedRoot.check(candidate)
+            if check.isComplete { return (candidate, check) }
+        }
+        return nil
+    }
+
     /// `bookmark` is the already-resolved picked folder (caller
     /// holds security-scoped access while this reads it), or nil.
     static func resolve(bookmark: URL?) -> Plan {
@@ -1054,6 +1086,13 @@ enum LaunchPlan {
                     source: "自备文件夹", missingForFull: [],
                     minecraftVersion: bookmarkCheck!.minecraftVersion)
             }
+        }
+        if let (documentsRoot, documentsCheck) = documentsCompleteRoot() {
+            return Plan(
+                root: documentsRoot, titleOnly: false,
+                source: "LEC 文件夹「\(documentsRoot.lastPathComponent)」",
+                missingForFull: [],
+                minecraftVersion: documentsCheck.minecraftVersion)
         }
         let prepared = PreparedRoot.preparedURL()
         var preparedCheck: PreparedRoot.Check?

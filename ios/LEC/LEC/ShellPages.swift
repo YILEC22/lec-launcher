@@ -172,12 +172,18 @@ final class VersionModel: ObservableObject {
     private var downloadTask: Task<Void, Never>?
     private var assembling = false
     @Published var scanning = false
+    /// Complete root already usable next launch (picked folder,
+    /// Documents copy, or assembly). Refreshed with the page so
+    /// the primary button and auto-scan don't re-report missing
+    /// materials that are in fact complete.
+    @Published var completeRoot = false
     /// Auto-scan Documents once per launch (version page appear);
     /// manual scan is always available. Re-importing the same jar
     /// on every page visit would recopy tens of MB for nothing.
     private static var autoScanned = false
 
     func refresh() {
+        completeRoot = !LaunchPlan.current().titleOnly
         resourceText = ResourceStatus.summary()
         tablesText = DataTablePack.status().summary
         prep = ResourceAssembly.status()
@@ -266,7 +272,11 @@ final class VersionModel: ObservableObject {
     /// scans the app Documents directory recursively.
     func oneTap() {
         refresh()
-        if prep.assembled {
+        if completeRoot {
+            alert = LECAlert(
+                title: "已准备好",
+                message: "完整资源已识别。重启 App 后完整启动，可进世界。")
+        } else if prep.assembled {
             alert = LECAlert(
                 title: "已准备好",
                 message: "完整资源已组装。重启 App 后完整启动，可进世界。")
@@ -279,7 +289,9 @@ final class VersionModel: ObservableObject {
 
     var oneTapTitle: String {
         if scanning { return "正在扫描 LEC 文件夹…" }
-        if prep.assembled { return "✓ 已准备好，重启 App 进世界" }
+        if completeRoot || prep.assembled {
+            return "✓ 已准备好，重启 App 进世界"
+        }
         if prep.ready { return "一键组装完整资源" }
         return "扫描 LEC 文件夹里的材料"
     }
@@ -295,7 +307,9 @@ final class VersionModel: ObservableObject {
             guard !Self.autoScanned else { return }
             Self.autoScanned = true
             refresh()
-            if prep.assembled || prep.ready { return }
+            // Already complete (incl. Documents root detected at
+            // launch): never re-scan or re-alert "还差…" on appear.
+            if completeRoot || prep.assembled || prep.ready { return }
         }
         scanning = true
         assemblyText = "正在扫描 LEC 文件夹里的材料…"
@@ -437,15 +451,19 @@ final class VersionModel: ObservableObject {
         }
         for candidate in candidates
         where PreparedRoot.check(candidate).isComplete {
+            // Bookmark is best-effort only: a complete root inside
+            // Documents is re-detected by LaunchPlan at every
+            // launch, so recognition must not hinge on saving or
+            // later resolving this bookmark.
             if let data = try? candidate.bookmarkData(
                 options: [], includingResourceValuesForKeys: nil,
                 relativeTo: nil) {
                 UserDefaults.standard.set(
                     data, forKey: ResourceStatus.bookmarkKey)
-                return ["已识别完整资源文件夹「"
-                    + candidate.lastPathComponent
-                    + "」，重启 App 即完整启动"]
             }
+            return ["已识别完整资源文件夹「"
+                + candidate.lastPathComponent
+                + "」，重启 App 即完整启动"]
         }
         if shallowOnly {
             // Only loose material files at this level; subfolders

@@ -50,9 +50,14 @@ if let data = UserDefaults.standard.data(forKey: ShellCallbacks.bookmarkKey) {
     var isStale = false
     if let url = try? URL(
         resolvingBookmarkData: data, options: [],
-        relativeTo: nil, bookmarkDataIsStale: &isStale),
-        url.startAccessingSecurityScopedResource()
+        relativeTo: nil, bookmarkDataIsStale: &isStale)
     {
+        // Don't gate on startAccessing: it returns false for a
+        // folder inside our own container (no security scope
+        // needed), which used to discard a recognized complete
+        // root. Hold access when granted; LaunchPlan also scans
+        // Documents directly, so this is only a fallback.
+        _ = url.startAccessingSecurityScopedResource()
         bookmarkURL = url
     }
 }
