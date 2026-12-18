@@ -17,8 +17,9 @@ import UniformTypeIdentifiers
 ///
 /// File picking deliberately does NOT use SwiftUI's file importer
 /// (reported dead on "Open" in sideloaded apps): every picker below
-/// is the system-native UIDocumentPickerViewController bridged into
-/// SwiftUI, same as before the migration.
+/// is the system-native UIDocumentPickerViewController presented
+/// imperatively by UIKit (DocumentPickerPresenter) — never
+/// embedded in a SwiftUI sheet, which is dead on sideloaded builds.
 
 /// UIKit colours, still used by the in-game touch overlay.
 enum LECTheme {
@@ -378,48 +379,95 @@ extension View {
     }
 }
 
-/// System-native document picker bridged into SwiftUI. This is the
-/// only picker the launcher uses (no SwiftUI file importer).
-struct NativeDocumentPicker: UIViewControllerRepresentable {
-    let types: [UTType]
-    let onPick: (URL) -> Void
-    let onCancel: () -> Void
+/// System-native document picker, presented imperatively.
+///
+/// Do NOT wrap UIDocumentPickerViewController in a SwiftUI
+/// `.sheet` / UIViewControllerRepresentable: on sideloaded
+/// builds the picker then never appears (tap does nothing),
+/// because the document picker must be presented modally by
+/// UIKit itself, not embedded as sheet content. Present it
+/// directly from the topmost view controller instead — the
+/// launcher is itself a full-screen modal over the winit
+/// window, so walk the presented chain to its top.
+enum DocumentPickerPresenter {
+    private static var activeDelegate: Delegate?
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeUIViewController(context: Context)
-        -> UIDocumentPickerViewController
-    {
+    @MainActor
+    static func present(
+        types: [UTType],
+        onPick: @escaping (URL) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        guard activeDelegate == nil else { return }
+        guard let presenter = topmostViewController() else {
+            onCancel()
+            return
+        }
         let picker = UIDocumentPickerViewController(
             forOpeningContentTypes: types)
-        picker.delegate = context.coordinator
         picker.allowsMultipleSelection = false
-        return picker
+        picker.modalPresentationStyle = .fullScreen
+        let delegate = Delegate(onPick: onPick, onCancel: onCancel)
+        picker.delegate = delegate
+        activeDelegate = delegate
+        presenter.present(picker, animated: true)
     }
 
-    func updateUIViewController(
-        _ controller: UIDocumentPickerViewController, context: Context
-    ) {}
+    @MainActor
+    private static func topmostViewController() -> UIViewController? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+        guard var top = (windows.first { $0.isKeyWindow }
+            ?? windows.first)?.rootViewController
+        else { return nil }
+        while let presented = top.presentedViewController,
+              !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
 
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let parent: NativeDocumentPicker
-        init(_ parent: NativeDocumentPicker) { self.parent = parent }
+    final class Delegate: NSObject, UIDocumentPickerDelegate {
+        private let onPick: (URL) -> Void
+        private let onCancel: () -> Void
+        init(onPick: @escaping (URL) -> Void,
+             onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
 
         func documentPicker(
             _ controller: UIDocumentPickerViewController,
             didPickDocumentsAt urls: [URL]
         ) {
-            if let url = urls.first {
-                parent.onPick(url)
-            } else {
-                parent.onCancel()
+            finish(controller) {
+                if let url = urls.first {
+                    self.onPick(url)
+                } else {
+                    self.onCancel()
+                }
             }
         }
 
         func documentPickerWasCancelled(
             _ controller: UIDocumentPickerViewController
         ) {
-            parent.onCancel()
+            finish(controller) { self.onCancel() }
+        }
+
+        /// Dismiss first, then run the callback, so a follow-up
+        /// alert / chained picker is not swallowed by the
+        /// picker's own dismissal.
+        private func finish(
+            _ controller: UIDocumentPickerViewController,
+            then action: @escaping () -> Void
+        ) {
+            DocumentPickerPresenter.activeDelegate = nil
+            controller.dismiss(animated: true) {
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.35, execute: action)
+            }
         }
     }
 }

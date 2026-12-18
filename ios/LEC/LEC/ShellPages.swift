@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// Self-written, house style (deep black, wine red, gold). Anything
 /// not yet wired to the engine is labelled as such on the page.
 /// File picking goes through the system-native document picker
-/// (NativeDocumentPicker), never SwiftUI's file importer.
+/// (DocumentPickerPresenter), never SwiftUI's file importer
+/// and never embedded in a SwiftUI sheet (dead when sideloaded).
 
 // MARK: - 账号
 
@@ -152,7 +153,6 @@ final class VersionModel: ObservableObject {
     @Published var downloadFraction: Double?
     @Published var assemblyFraction: Double?
     @Published var alert: LECAlert?
-    @Published var picker: VersionPickerPurpose?
     @Published var askingClientID = false
     @Published var draftClientID = ""
     @Published var prep = ResourceAssembly.status()
@@ -170,8 +170,14 @@ final class VersionModel: ObservableObject {
         }
     }
 
+    func presentPicker(_ purpose: VersionPickerPurpose) {
+        DocumentPickerPresenter.present(
+            types: purpose.types,
+            onPick: { [weak self] url in self?.picked(purpose, url: url) },
+            onCancel: {})
+    }
+
     func picked(_ purpose: VersionPickerPurpose, url: URL) {
-        picker = nil
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         switch purpose {
@@ -188,16 +194,22 @@ final class VersionModel: ObservableObject {
                 continuePrep(imported: found)
             }
         case .resources:
-            if let data = try? url.bookmarkData(
+            guard let data = try? url.bookmarkData(
                 options: [], includingResourceValuesForKeys: nil,
-                relativeTo: nil) {
-                UserDefaults.standard.set(
-                    data, forKey: ResourceStatus.bookmarkKey)
+                relativeTo: nil) else {
+                alert = LECAlert(
+                    title: "选择未保存",
+                    message: "没能记住这个文件夹的访问权限，"
+                        + "请重新选择一次。")
+                return
             }
+            UserDefaults.standard.set(
+                data, forKey: ResourceStatus.bookmarkKey)
             refresh()
             alert = LECAlert(
                 title: "已选择资源文件夹",
-                message: LaunchPlan.current().summary + "。重启 App 生效。")
+                message: "「\(url.lastPathComponent)」已保存。"
+                    + LaunchPlan.current().summary + "。重启 App 生效。")
         case .ownJar:
             do {
                 let summary = try ResourceDownloader
@@ -240,9 +252,9 @@ final class VersionModel: ObservableObject {
         } else if prep.ready {
             startAssembly()
         } else if prep.mismatch {
-            picker = .bundle
+            presentPicker(.bundle)
         } else {
-            picker = .bundle
+            presentPicker(.bundle)
         }
     }
 
@@ -276,7 +288,7 @@ final class VersionModel: ObservableObject {
         assemblyText = imported.joined(separator: "；")
             + "。还差\(need)，接着选它；材料齐了会自动组装。"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            self?.picker = next
+            self?.presentPicker(next)
         }
     }
 
@@ -544,7 +556,7 @@ struct VersionPageView: View {
                     LECNote(text)
                 }
                 LECButton(title: "选择自备资源文件夹") {
-                    model.picker = .resources
+                    model.presentPicker(.resources)
                 }
                 LECNote(
                     "下载保留 jar/索引/资产对象作组装输入；选整棵完整资源"
@@ -555,7 +567,7 @@ struct VersionPageView: View {
             LECCard(title: "高级：逐个导入数据表") {
                 Text(model.tablesText).font(.system(size: 15))
                 LECButton(title: "导入自备数据表包（zip 或文件夹）") {
-                    model.picker = .tables
+                    model.presentPicker(.tables)
                 }
                 LECNote(
                     "表包由你在自己电脑上准备（pack-facts 打出的 zip），"
@@ -567,10 +579,10 @@ struct VersionPageView: View {
             LECCard(title: "高级：逐个导入并手动组装") {
                 Text(model.assemblyText).font(.system(size: 15))
                 LECButton(title: "导入自备 client jar") {
-                    model.picker = .ownJar
+                    model.presentPicker(.ownJar)
                 }
                 LECButton(title: "导入自备资产索引（json）") {
-                    model.picker = .ownIndex
+                    model.presentPicker(.ownIndex)
                 }
                 LECButton(title: "组装完整资源根", filled: true) {
                     model.startAssembly()
@@ -588,13 +600,6 @@ struct VersionPageView: View {
         }
         .onAppear { model.refresh() }
         .lecAlert($model.alert)
-        .sheet(item: $model.picker) { purpose in
-            NativeDocumentPicker(
-                types: purpose.types,
-                onPick: { model.picked(purpose, url: $0) },
-                onCancel: { model.picker = nil })
-                .ignoresSafeArea()
-        }
         .alert("微软应用 ID", isPresented: $model.askingClientID) {
             TextField("client ID", text: $model.draftClientID)
                 .textInputAutocapitalization(.never)
@@ -618,13 +623,18 @@ struct VersionPageView: View {
 final class WorldsModel: ObservableObject {
     @Published var worlds: [WorldsStore.World] = []
     @Published var alert: LECAlert?
-    @Published var picking = false
     @Published var pendingDelete: WorldsStore.World?
 
     func refresh() { worlds = WorldsStore.list() }
 
+    func presentPicker() {
+        DocumentPickerPresenter.present(
+            types: [.folder],
+            onPick: { [weak self] url in self?.picked(url: url) },
+            onCancel: {})
+    }
+
     func picked(url: URL) {
-        picking = false
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -669,7 +679,7 @@ struct WorldsPageView: View {
                     }
                 }
                 LECButton(title: "导入世界文件夹", filled: true) {
-                    model.picking = true
+                    model.presentPicker()
                 }
                 LECNote(
                     "存档管理已接通（导入/删除/大小）。完整启动后在标题"
@@ -678,13 +688,6 @@ struct WorldsPageView: View {
         }
         .onAppear { model.refresh() }
         .lecAlert($model.alert)
-        .sheet(isPresented: $model.picking) {
-            NativeDocumentPicker(
-                types: [.folder],
-                onPick: { model.picked(url: $0) },
-                onCancel: { model.picking = false })
-                .ignoresSafeArea()
-        }
         .alert(
             "删除世界「\(model.pendingDelete?.name ?? "")」？",
             isPresented: Binding(
