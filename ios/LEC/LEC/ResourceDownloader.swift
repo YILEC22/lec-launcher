@@ -233,7 +233,7 @@ enum ResourceDownloader {
     ) async throws {
         guard let clientID = configuredClientID else {
             throw DownloadError.message(
-                "尚未配置微软应用 ID（LECMicrosoftClientID），无法正版验证")
+                "正版登录还没开通，先用自备材料 + 离线账号")
         }
         onProgress(Progress(stage: "正版验证：微软登录…", fraction: -1))
         let minecraftToken = try await authenticate(clientID: clientID)
@@ -464,7 +464,7 @@ enum ResourceDownloader {
             let detail = value("error_description") ?? error
             throw DownloadError.message(
                 "微软登录未完成：\(detail)。"
-                + "可重新登录，或重新输入微软应用 ID 后重试")
+                + "可重新登录重试")
         }
         guard value("state") == state, let code = value("code") else {
             clearStoredLogin()
@@ -487,8 +487,7 @@ enum ResourceDownloader {
                 ?? result["error"] as? String ?? "未知错误"
             throw DownloadError.message(
                 "微软登录换令牌失败：\(detail)。"
-                + "应用 ID 或重定向地址 \(redirectURI) 配置不对时"
-                + "会在这里失败，可重新输入应用 ID 后重试")
+                + "登录配置不对时会在这里失败")
         }
         if let refresh = result["refresh_token"] as? String {
             keychainWrite(refresh)
@@ -800,7 +799,7 @@ enum ResourceDownloader {
             throw DownloadError.message(
                 "微软登录请求失败"
                 + (detail.map { "：\($0)" } ?? "")
-                + "。应用 ID 输错时可重新输入后重试")
+                + "。可重新登录重试")
         }
         return object
     }

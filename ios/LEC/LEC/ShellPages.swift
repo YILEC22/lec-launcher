@@ -19,10 +19,15 @@ final class AccountModel: ObservableObject {
     @Published var draftName = ""
 
     var genuineText: String {
-        let clientID = ResourceDownloader.configuredClientID != nil
-        let loggedIn = ResourceDownloader.hasStoredLogin
-        return "微软应用 ID：\(clientID ? "已配置" : "未配置（版本页下载时填，输错可重新输入）")\n"
-            + "正版登录：\(loggedIn ? "本机存有登录令牌（下载时仍会复验所有权）" : "未登录")"
+        // Borrowed idea (not code/UI): account is optional and
+        // one-tap; never make the user manage app-registration
+        // plumbing. Offline play is the default path.
+        if ResourceDownloader.configuredClientID == nil {
+            return "正版登录还没开通，不影响离线游玩。"
+        }
+        return ResourceDownloader.hasStoredLogin
+            ? "已登录（下载时仍会复验正版所有权）"
+            : "未登录"
     }
 
     func refresh() { profile = OfflineProfile.loadOrCreate() }
@@ -102,9 +107,9 @@ struct AccountPageView: View {
             LECCard(title: "正版账号（下载验证用）") {
                 Text(model.genuineText).font(.system(size: 15))
                 LECNote(
-                    "游玩可以用离线账号；但下载游戏文件前必须先登录微软账号"
-                        + "验证正版所有权，验证后走国内源下载。登录时弹出微软"
-                        + "官方页面，在里面输入账号和密码，LEC 不收集密码。")
+                    "不用登录也能离线游玩。只有下载游戏文件时才需要登录"
+                        + "微软账号验证正版，点一下弹出微软官方页面输账号密码，"
+                        + "LEC 不收集密码；登录过一次以后自动复用。")
                 LECButton(title: "去版本页登录并下载", filled: true) {
                     selection = 2
                 }
@@ -369,10 +374,25 @@ final class VersionModel: ObservableObject {
     func startDownload() {
         guard !downloading else { return }
         if ResourceDownloader.configuredClientID == nil {
-            beginEditClientID()
+            // Do not bounce the user into Azure/client-ID setup:
+            // that is developer plumbing, bundled once by LEC.
+            // Until then, point at the path that works today.
+            downloadFailed = false
+            downloadText = "正版登录还没开通，先用上方「进世界准备」"
+                + "选自备材料文件夹，离线账号就能进世界。"
             return
         }
         runDownload()
+    }
+
+    var downloadTitle: String {
+        if downloading { return "登录/下载中…" }
+        if ResourceDownloader.configuredClientID == nil {
+            return "正版登录并下载（未开通）"
+        }
+        return ResourceDownloader.hasStoredLogin
+            ? "下载资源（已登录，国内源）"
+            : "登录微软账号并下载资源"
     }
 
     /// Re-enter the Microsoft app (client) ID at any time. A wrong
@@ -406,8 +426,7 @@ final class VersionModel: ObservableObject {
         ResourceDownloader.clearStoredLogin()
         draftClientID = ""
         downloadFailed = true
-        downloadText = "已清除保存的微软应用 ID 与登录状态，"
-            + "点「正版登录并下载」重新输入。"
+        downloadText = "已清除高级设置里的应用 ID 与登录状态。"
     }
 
     /// Forget the stored genuine login and sign in again (e.g.
@@ -448,16 +467,15 @@ final class VersionModel: ObservableObject {
                 downloading = false
                 downloadFraction = nil
                 downloadFailed = true
-                downloadText = "已取消登录/下载。可重新输入微软应用 ID，"
-                    + "或清除登录后换账号重新登录。"
+                downloadText = "已取消。可直接重试，或清除登录后换账号。"
             } catch {
                 downloading = false
                 downloadFraction = nil
                 downloadFailed = true
                 downloadText =
                     "下载未完成：\(error.localizedDescription)"
-                    + "。可直接点上方按钮重试（断点续传）；输错了就点"
-                    + "下方「重新输入微软应用 ID」或「清除登录并重新登录」。"
+                    + "。可直接点上方按钮重试（断点续传）；换账号就点"
+                    + "下方「清除登录并重新登录」。"
             }
         }
     }
@@ -530,19 +548,13 @@ struct VersionPageView: View {
 
             LECCard(title: "游戏资源") {
                 Text(model.resourceText).font(.system(size: 15))
-                LECButton(
-                    title: model.downloading
-                        ? "登录/下载中…" : "正版登录并下载资源（国内源）",
-                    filled: true) {
+                LECButton(title: model.downloadTitle, filled: true) {
                     model.startDownload()
                 }
                 if model.downloading {
                     LECButton(title: "取消登录/下载") {
                         model.cancelDownload()
                     }
-                }
-                LECButton(title: "重新输入微软应用 ID") {
-                    model.beginEditClientID()
                 }
                 if model.downloadFailed {
                     LECButton(title: "清除登录并重新登录（换账号）") {
@@ -590,6 +602,9 @@ struct VersionPageView: View {
                 if let fraction = model.assemblyFraction {
                     ProgressView(value: fraction).tint(LECStyle.gold)
                 }
+                LECButton(title: "高级：微软应用 ID（一般不用管）") {
+                    model.beginEditClientID()
+                }
                 LECNote(
                     "用已保留的表包 + jar/索引（正版下载保留，或上方导入"
                         + "自备文件）在设备端组装"
@@ -610,9 +625,7 @@ struct VersionPageView: View {
             }
             Button("保存并继续") { model.commitClientID() }
         } message: {
-            Text("正版验证需要 LEC 的微软应用（client）ID。"
-                + "输错了随时可在这里重新输入；保存后会清除旧登录，"
-                + "重新登录验证。")
+            Text("这是开发侧配置，普通使用不用填。保存后会清除旧登录。")
         }
     }
 }
