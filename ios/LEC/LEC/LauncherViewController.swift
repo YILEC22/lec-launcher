@@ -181,43 +181,79 @@ struct LECBackdrop: View {
     private func flowingLines(phase: Double) -> some View {
         Canvas { context, size in
             for index in 0..<7 {
-                let baseY = size.height * (0.14 + 0.12 * Double(index))
-                let amplitude = 16.0 + 7.0 * Double(index % 3)
-                let wavelength = size.width * (0.9 + 0.18 * Double(index % 4))
-                let speed = 0.35 + 0.07 * Double(index)
-                var path = Path()
-                var x = -20.0
-                while x <= size.width + 20 {
-                    let y = baseY
-                        + sin(x / wavelength * 2 * .pi
-                            + phase * speed + Double(index) * 1.3)
-                        * amplitude
-                        + sin(x / (wavelength * 0.37) * 2 * .pi
-                            - phase * speed * 0.6) * amplitude * 0.3
-                    if x == -20 {
-                        path.move(to: CGPoint(x: x, y: y))
-                    } else {
-                        path.addLine(to: CGPoint(x: x, y: y))
-                    }
-                    x += 12
-                }
-                let isGold = index % 2 == 1
-                let shading = GraphicsContext.Shading.linearGradient(
-                    Gradient(colors: [
-                        (isGold ? LECStyle.gold : LECStyle.wine)
-                            .opacity(0.0),
-                        (isGold ? LECStyle.gold : Color(
-                            red: 0.75, green: 0.16, blue: 0.24))
-                            .opacity(isGold ? 0.55 : 0.7),
-                        LECStyle.gold.opacity(0.0),
-                    ]),
-                    startPoint: CGPoint(x: 0, y: baseY),
-                    endPoint: CGPoint(x: size.width, y: baseY))
-                // Wide faint pass as glow, thin pass as the line.
-                context.stroke(path, with: shading, lineWidth: 5)
-                context.stroke(path, with: shading, lineWidth: 1.2)
+                drawLine(index: index, phase: phase,
+                         size: size, context: &context)
             }
         }
+    }
+
+    // Split out of the Canvas closure with explicit types: the
+    // one-expression version made the compiler time out
+    // type-checking (Engine build #13).
+    private func drawLine(
+        index: Int, phase: Double, size: CGSize,
+        context: inout GraphicsContext
+    ) {
+        let baseY: Double = Double(size.height)
+            * (0.14 + 0.12 * Double(index))
+        let amplitude: Double = 16.0 + 7.0 * Double(index % 3)
+        let wavelength: Double = Double(size.width)
+            * (0.9 + 0.18 * Double(index % 4))
+        let speed: Double = 0.35 + 0.07 * Double(index)
+        let path: Path = linePath(
+            baseY: baseY, amplitude: amplitude,
+            wavelength: wavelength, speed: speed,
+            phase: phase, index: index, width: Double(size.width))
+        let shading: GraphicsContext.Shading = lineShading(
+            index: index, baseY: baseY, width: Double(size.width))
+        // Wide faint pass as glow, thin pass as the line.
+        context.stroke(path, with: shading, lineWidth: 5)
+        context.stroke(path, with: shading, lineWidth: 1.2)
+    }
+
+    private func linePath(
+        baseY: Double, amplitude: Double, wavelength: Double,
+        speed: Double, phase: Double, index: Int, width: Double
+    ) -> Path {
+        var path = Path()
+        var x: Double = -20.0
+        while x <= width + 20.0 {
+            let wave1: Double = sin(
+                x / wavelength * 2.0 * Double.pi
+                    + phase * speed + Double(index) * 1.3)
+            let wave2: Double = sin(
+                x / (wavelength * 0.37) * 2.0 * Double.pi
+                    - phase * speed * 0.6)
+            let y: Double = baseY + wave1 * amplitude
+                + wave2 * amplitude * 0.3
+            let point = CGPoint(x: x, y: y)
+            if x == -20.0 {
+                path.move(to: point)
+            } else {
+                path.addLine(to: point)
+            }
+            x += 12.0
+        }
+        return path
+    }
+
+    private func lineShading(
+        index: Int, baseY: Double, width: Double
+    ) -> GraphicsContext.Shading {
+        let isGold: Bool = index % 2 == 1
+        let brightRed = Color(red: 0.75, green: 0.16, blue: 0.24)
+        let edge: Color = isGold ? LECStyle.gold : LECStyle.wine
+        let middle: Color = isGold ? LECStyle.gold : brightRed
+        let middleOpacity: Double = isGold ? 0.55 : 0.7
+        let colors: [Color] = [
+            edge.opacity(0.0),
+            middle.opacity(middleOpacity),
+            LECStyle.gold.opacity(0.0),
+        ]
+        return GraphicsContext.Shading.linearGradient(
+            Gradient(colors: colors),
+            startPoint: CGPoint(x: 0.0, y: baseY),
+            endPoint: CGPoint(x: width, y: baseY))
     }
 }
 
