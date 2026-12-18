@@ -63,12 +63,18 @@ jobs:
 
   ios-shell:
     name: iOS shell (unsigned build, no device claim)
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain versions
-        run: xcodebuild -version && xcrun --sdk iphoneos --show-sdk-version
+        run: |
+          xcodebuild -version && xcrun --sdk iphoneos --show-sdk-version
+          xcode_major=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')
+          if [ "${xcode_major:-0}" -lt 26 ]; then
+            echo "Xcode 26+ required for Liquid Glass (glassEffect)"
+            exit 1
+          fi
       - name: Install Rust toolchain and iOS target
         run: |
           read_pin() { sed -n "s/^$1 *= *\"\(.*\)\"$/\1/p" engine/UPSTREAM.toml | head -n 1; }

@@ -49,7 +49,7 @@ concurrency:
 jobs:
   engine-app:
     name: unsigned iOS app with Horizon engine core linked
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +68,12 @@ jobs:
           rustup default "${{ steps.pin.outputs.toolchain }}"
           rustup target add aarch64-apple-ios
           rustc --version && cargo --version && xcodebuild -version
+          xcode_major=$(xcodebuild -version | sed -n 's/^Xcode \([0-9]*\).*/\1/p')
+          if [ "${xcode_major:-0}" -lt 26 ]; then
+            echo "Xcode 26+ required for Liquid Glass (glassEffect), got: $(xcodebuild -version | head -1)"
+            exit 1
+          fi
+          xcrun --sdk iphoneos --show-sdk-version
 
       # Registry/git contents are determined by the lockfile alone.
       - name: Restore cargo registry cache
@@ -77,8 +83,9 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-registry-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-registry-macos26intel-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
+            cargo-registry-macos26intel-${{ steps.pin.outputs.toolchain }}-
             cargo-registry-macos15intel-${{ steps.pin.outputs.toolchain }}-
 
       # Target contents are determined by toolchain + pinned upstream
@@ -92,7 +99,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: target
-          key: engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/build-engine-app.sh') }}
+          key: engine-target-macos26intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/build-engine-app.sh') }}
           # Third restore key is a one-time bridge from the old
           # combined cache key, so the first run under this scheme
           # reuses compiled registry dependencies instead of going
@@ -101,6 +108,8 @@ jobs:
           # outside the restore-keys block scalar: lines inside it
           # are literal key values, commas included.)
           restore-keys: |
+            engine-target-macos26intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-
+            engine-target-macos26intel-${{ steps.pin.outputs.toolchain }}-
             engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-
             engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-
             engine-app-${{ steps.pin.outputs.commit }}-${{ steps.pin.outputs.toolchain }}-
@@ -184,11 +193,11 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: cargo-registry-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('Cargo.lock') }}
+          key: cargo-registry-macos26intel-${{ steps.pin.outputs.toolchain }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Save engine target cache
         if: always() && steps.target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: target
-          key: engine-target-macos15intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/build-engine-app.sh') }}
+          key: engine-target-macos26intel-${{ steps.pin.outputs.toolchain }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('engine/patches/*.patch', 'Cargo.toml', 'Cargo.lock', 'crates/**', 'ci/build-engine-app.sh') }}
