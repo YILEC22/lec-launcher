@@ -110,7 +110,7 @@ struct AccountPageView: View {
                     "不用登录也能离线游玩。只有下载游戏文件时才需要登录"
                         + "微软账号验证正版，点一下弹出微软官方页面输账号密码，"
                         + "LEC 不收集密码；登录过一次以后自动复用。")
-                LECButton(title: "去版本页登录并下载", filled: true) {
+                LECButton(title: "登录微软账号（弹出官方页）", filled: true) {
                     selection = 2
                 }
                 LECButton(title: "退出正版登录（清本机令牌）") {
@@ -387,12 +387,9 @@ final class VersionModel: ObservableObject {
 
     var downloadTitle: String {
         if downloading { return "登录/下载中…" }
-        if ResourceDownloader.configuredClientID == nil {
-            return "正版登录并下载（未开通）"
-        }
         return ResourceDownloader.hasStoredLogin
             ? "下载资源（已登录，国内源）"
-            : "登录微软账号并下载资源"
+            : "登录微软账号（弹出官方页）"
     }
 
     /// Re-enter the Microsoft app (client) ID at any time. A wrong
