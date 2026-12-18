@@ -141,6 +141,38 @@ extension View {
             .toolbarBackground(.visible, for: .tabBar)
         #endif
     }
+
+    /// Latest-SwiftUI chrome, iOS 26 SDK only (CI: macos-26-intel /
+    /// Xcode 26, see docs/CI_XCODE26.md): the Liquid Glass tab bar
+    /// minimises while scrolling a page. Older SDKs/systems keep
+    /// the plain tab bar from lecTabBar().
+    @ViewBuilder
+    func lecTabBarMinimize() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// iOS 26 scroll-edge effect: page content softens under the
+    /// header / glass tab bar instead of hard-clipping.
+    @ViewBuilder
+    func lecScrollEdge() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 /// Deep-black backdrop with soft wine/gold glows for the glass
@@ -289,6 +321,7 @@ struct LECPage<Content: View>: View {
                 .padding(.bottom, 24)
         }
         .foregroundStyle(.white)
+        .lecScrollEdge()
     }
 }
 
@@ -471,6 +504,7 @@ struct LauncherRootView: View {
             }
                 .tint(LECStyle.gold)
                 .lecTabBar()
+                .lecTabBarMinimize()
             }
         }
         .preferredColorScheme(.dark)
