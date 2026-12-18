@@ -78,6 +78,12 @@ enum ResourceDownloader {
             forKey: clientIDKey)
     }
 
+    /// Forget a saved client ID (e.g. it was typed wrong), so the
+    /// UI asks for it again instead of failing every download.
+    static func clearSavedClientID() {
+        UserDefaults.standard.removeObject(forKey: clientIDKey)
+    }
+
     /// Sandbox resources root the engine reads on next launch
     /// (main.swift falls back to it when no folder was picked).
     static func downloadedRoot() -> URL {
@@ -368,6 +374,9 @@ enum ResourceDownloader {
                clientID: clientID, refreshToken: refresh) {
             msToken = refreshed
         } else {
+            // Stored token (if any) no longer works: drop it so a
+            // failed/cancelled re-login cannot resurrect it later.
+            clearStoredLogin()
             msToken = try await deviceCodeSignIn(
                 clientID: clientID, onDeviceCode: onDeviceCode)
         }
@@ -386,7 +395,7 @@ enum ResourceDownloader {
         guard let xblToken = xbl["Token"] as? String,
               let uhs = ((xbl["DisplayClaims"] as? [String: Any])?["xui"]
                 as? [[String: Any]])?.first?["uhs"] as? String
-        else { throw DownloadError.message("Xbox Live 登录失败") }
+        else { clearStoredLogin(); throw DownloadError.message("Xbox Live 登录失败，已清除旧登录，可重新登录重试") }
         // XSTS
         let xsts = try await postJSON(
             url: "https://xsts.auth.xboxlive.com/xsts/authorize",
@@ -399,13 +408,13 @@ enum ResourceDownloader {
                 "TokenType": "JWT",
             ])
         guard let xstsToken = xsts["Token"] as? String
-        else { throw DownloadError.message("XSTS 授权失败") }
+        else { clearStoredLogin(); throw DownloadError.message("XSTS 授权失败，已清除旧登录，可重新登录重试") }
         // Minecraft services
         let mc = try await postJSON(
             url: "https://api.minecraftservices.com/authentication/login_with_xbox",
             body: ["identityToken": "XBL3.0 x=\(uhs);\(xstsToken)"])
         guard let token = mc["access_token"] as? String
-        else { throw DownloadError.message("Minecraft 服务登录失败") }
+        else { clearStoredLogin(); throw DownloadError.message("Minecraft 服务登录失败，已清除旧登录，可重新登录重试") }
         return token
     }
 
@@ -421,7 +430,7 @@ enum ResourceDownloader {
             ])
         guard let deviceCode = start["device_code"] as? String,
               let userCode = start["user_code"] as? String
-        else { throw DownloadError.message("微软设备码获取失败") }
+        else { throw DownloadError.message("微软设备码获取失败，应用 ID 可能输错，可重新输入后重试") }
         let interval = (start["interval"] as? NSNumber)?.doubleValue ?? 5
         onDeviceCode(
             userCode,
@@ -448,11 +457,16 @@ enum ResourceDownloader {
             switch poll["error"] as? String {
             case "authorization_pending", "slow_down": continue
             default:
+                clearStoredLogin()
+                let detail = poll["error_description"] as? String
+                    ?? poll["error"] as? String ?? "未知错误"
                 throw DownloadError.message(
-                    "微软登录未完成：\(poll["error"] as? String ?? "未知错误")")
+                    "微软登录未完成：\(detail)。"
+                    + "可重新登录，或重新输入微软应用 ID 后重试")
             }
         }
-        throw DownloadError.message("微软登录超时，请重试")
+        clearStoredLogin()
+        throw DownloadError.message("微软登录超时，已清除旧登录，可重新登录重试")
     }
 
     private static func refreshMicrosoftToken(
@@ -490,8 +504,12 @@ enum ResourceDownloader {
             return name == "product_minecraft" || name == "game_minecraft"
         }
         guard owned else {
+            // Do not keep reusing this account silently on every
+            // retry: clear it so the next attempt signs in afresh.
+            clearStoredLogin()
             throw DownloadError.message(
-                "该微软账号未拥有 Minecraft Java 版，已停止下载")
+                "该微软账号未拥有 Minecraft Java 版，已停止下载"
+                + "并清除该登录，可换账号重新登录")
         }
     }
 
@@ -526,6 +544,8 @@ enum ResourceDownloader {
                 try fm.moveItem(at: part, to: destination)
                 onProgress(Progress(stage: stage, fraction: base + span))
                 return
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 lastError = error
             }
@@ -571,6 +591,7 @@ enum ResourceDownloader {
         for try await byte in bytes {
             buffer.append(byte)
             if buffer.count >= 1 << 18 {
+                try Task.checkCancellation()
                 try handle.write(contentsOf: buffer)
                 written += Int64(buffer.count)
                 buffer.removeAll(keepingCapacity: true)
@@ -740,7 +761,14 @@ enum ResourceDownloader {
         guard let object = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any],
               allowErrorJSON || status == 200
-        else { throw DownloadError.message("微软登录请求失败") }
+        else {
+            let detail = ((try? JSONSerialization.jsonObject(with: data))
+                as? [String: Any])?["error_description"] as? String
+            throw DownloadError.message(
+                "微软登录请求失败"
+                + (detail.map { "：\($0)" } ?? "")
+                + "。应用 ID 输错时可重新输入后重试")
+        }
         return object
     }
 

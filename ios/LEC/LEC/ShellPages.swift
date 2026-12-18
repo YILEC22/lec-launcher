@@ -20,7 +20,7 @@ final class AccountModel: ObservableObject {
     var genuineText: String {
         let clientID = ResourceDownloader.configuredClientID != nil
         let loggedIn = ResourceDownloader.hasStoredLogin
-        return "微软应用 ID：\(clientID ? "已配置" : "未配置（首次下载时填一次）")\n"
+        return "微软应用 ID：\(clientID ? "已配置" : "未配置（版本页下载时填，输错可重新输入）")\n"
             + "正版登录：\(loggedIn ? "本机存有登录令牌（下载时仍会复验所有权）" : "未登录")"
     }
 
@@ -153,7 +153,9 @@ final class VersionModel: ObservableObject {
     @Published var picker: VersionPickerPurpose?
     @Published var askingClientID = false
     @Published var draftClientID = ""
-    private var downloading = false
+    @Published var downloading = false
+    @Published var downloadFailed = false
+    private var downloadTask: Task<Void, Never>?
     private var assembling = false
 
     func refresh() {
@@ -215,26 +217,65 @@ final class VersionModel: ObservableObject {
     func startDownload() {
         guard !downloading else { return }
         if ResourceDownloader.configuredClientID == nil {
-            draftClientID = ""
-            askingClientID = true
+            beginEditClientID()
             return
         }
         runDownload()
     }
 
+    /// Re-enter the Microsoft app (client) ID at any time. A wrong
+    /// ID used to be saved once and then reused forever, so every
+    /// later download failed with no way to correct it.
+    func beginEditClientID() {
+        guard !downloading else { return }
+        draftClientID = ResourceDownloader.configuredClientID ?? ""
+        askingClientID = true
+    }
+
     func commitClientID() {
         let text = draftClientID.trimmingCharacters(
-            in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+            in: .whitespacesAndNewlines.union(
+                CharacterSet(charactersIn: "{}")))
+        guard UUID(uuidString: text) != nil else {
+            downloadFailed = true
+            downloadText = "微软应用 ID 格式不对（应为一串带连字符的 ID），"
+                + "没有保存。点下方「重新输入微软应用 ID」再填一次。"
+            return
+        }
         ResourceDownloader.saveClientID(text)
+        // A token issued under the old (possibly wrong) ID or for
+        // the wrong account must not be silently reused.
+        ResourceDownloader.clearStoredLogin()
         runDownload()
+    }
+
+    func clearSavedClientID() {
+        ResourceDownloader.clearSavedClientID()
+        ResourceDownloader.clearStoredLogin()
+        draftClientID = ""
+        downloadFailed = true
+        downloadText = "已清除保存的微软应用 ID 与登录状态，"
+            + "点「正版登录并下载」重新输入。"
+    }
+
+    /// Forget the stored genuine login and sign in again (e.g.
+    /// the wrong Microsoft account was used last time).
+    func relogin() {
+        guard !downloading else { return }
+        ResourceDownloader.clearStoredLogin()
+        startDownload()
+    }
+
+    func cancelDownload() {
+        downloadTask?.cancel()
     }
 
     private func runDownload() {
         downloading = true
+        downloadFailed = false
         downloadText = "准备正版验证…"
         downloadFraction = nil
-        Task {
+        downloadTask = Task {
             do {
                 try await ResourceDownloader.downloadTitleResources(
                     onDeviceCode: { [weak self] code, uri in
@@ -257,15 +298,26 @@ final class VersionModel: ObservableObject {
                         }
                     })
                 downloading = false
+                downloadFraction = nil
+                downloadFailed = false
                 downloadText =
                     "下载完成，jar/索引已保留。重启 App 后真标题；"
                     + "导入表包后可在下方组装完整资源。"
                 refresh()
+            } catch is CancellationError {
+                downloading = false
+                downloadFraction = nil
+                downloadFailed = true
+                downloadText = "已取消登录/下载。可重新输入微软应用 ID，"
+                    + "或清除登录后换账号重新登录。"
             } catch {
                 downloading = false
+                downloadFraction = nil
+                downloadFailed = true
                 downloadText =
                     "下载未完成：\(error.localizedDescription)"
-                    + "（可重试，断点续传）"
+                    + "。可直接点上方按钮重试（断点续传）；输错了就点"
+                    + "下方「重新输入微软应用 ID」或「清除登录并重新登录」。"
             }
         }
     }
@@ -321,8 +373,24 @@ struct VersionPageView: View {
 
             LECCard(title: "游戏资源") {
                 Text(model.resourceText).font(.system(size: 15))
-                LECButton(title: "正版登录并下载资源（国内源）", filled: true) {
+                LECButton(
+                    title: model.downloading
+                        ? "登录/下载中…" : "正版登录并下载资源（国内源）",
+                    filled: true) {
                     model.startDownload()
+                }
+                if model.downloading {
+                    LECButton(title: "取消登录/下载") {
+                        model.cancelDownload()
+                    }
+                }
+                LECButton(title: "重新输入微软应用 ID") {
+                    model.beginEditClientID()
+                }
+                if model.downloadFailed {
+                    LECButton(title: "清除登录并重新登录（换账号）") {
+                        model.relogin()
+                    }
                 }
                 if let fraction = model.downloadFraction {
                     ProgressView(value: fraction).tint(LECStyle.gold)
@@ -384,10 +452,17 @@ struct VersionPageView: View {
         }
         .alert("微软应用 ID", isPresented: $model.askingClientID) {
             TextField("client ID", text: $model.draftClientID)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
             Button("取消", role: .cancel) {}
+            Button("清除已保存的 ID", role: .destructive) {
+                model.clearSavedClientID()
+            }
             Button("保存并继续") { model.commitClientID() }
         } message: {
-            Text("正版验证需要 LEC 的微软应用（client）ID，填一次即可。")
+            Text("正版验证需要 LEC 的微软应用（client）ID。"
+                + "输错了随时可在这里重新输入；保存后会清除旧登录，"
+                + "重新登录验证。")
         }
     }
 }
