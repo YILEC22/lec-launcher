@@ -40,16 +40,135 @@ enum LECStyle {
     static let danger = Color(red: 0.95, green: 0.55, blue: 0.45)
 }
 
-/// Wine-wash + gold-hairline backdrop shared by every page.
+/// Liquid-glass surface in the house colours. On iOS 26+ (built
+/// with a new enough SDK) this is the system Liquid Glass material
+/// tinted wine/gold; on older systems — and older SDKs, which
+/// cannot even name the iOS 26 API — it falls back to a hand-built
+/// glass: frosted material, wine tint gradient, specular top edge
+/// and a soft shadow over the coloured backdrop.
+struct LECGlassModifier: ViewModifier {
+    var cornerRadius: CGFloat = 20
+    var tint: Color = LECStyle.wine
+    var tintOpacity: Double = 0.35
+    var interactive = false
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffect(
+                    .regular.tint(tint.opacity(tintOpacity))
+                        .interactive(interactive),
+                    in: .rect(cornerRadius: cornerRadius))
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .stroke(LECStyle.gold.opacity(0.35), lineWidth: 1))
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    tint.opacity(tintOpacity + 0.25),
+                                    LECStyle.card.opacity(0.55),
+                                    tint.opacity(tintOpacity * 0.5),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing))
+                    // Specular sheen along the top edge.
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.16),
+                                    Color.white.opacity(0.0),
+                                ],
+                                startPoint: .top, endPoint: .center))
+                })
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                LECStyle.gold.opacity(0.75),
+                                Color.white.opacity(0.25),
+                                LECStyle.gold.opacity(0.25),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing),
+                        lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+    }
+}
+
+extension View {
+    func lecGlass(
+        cornerRadius: CGFloat = 20, tint: Color = LECStyle.wine,
+        tintOpacity: Double = 0.35, interactive: Bool = false
+    ) -> some View {
+        modifier(LECGlassModifier(
+            cornerRadius: cornerRadius, tint: tint,
+            tintOpacity: tintOpacity, interactive: interactive))
+    }
+
+    /// iOS 26 tab bars are Liquid Glass by themselves; forcing a
+    /// solid toolbar background would kill that. Older systems
+    /// keep the deep-black bar.
+    @ViewBuilder
+    func lecTabBar() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self
+        } else {
+            self.toolbarBackground(LECStyle.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+        }
+        #else
+        self.toolbarBackground(LECStyle.background, for: .tabBar)
+            .toolbarBackground(.visible, for: .tabBar)
+        #endif
+    }
+}
+
+/// Wine-wash + gold-hairline backdrop shared by every page, with
+/// soft wine/gold glows for the glass surfaces to refract.
 struct LECBackdrop: View {
     var body: some View {
         ZStack {
             LECStyle.background
+            Circle()
+                .fill(LECStyle.wine.opacity(0.85))
+                .frame(width: 340, height: 340)
+                .blur(radius: 90)
+                .offset(x: 150, y: -320)
+            Circle()
+                .fill(LECStyle.gold.opacity(0.28))
+                .frame(width: 260, height: 260)
+                .blur(radius: 90)
+                .offset(x: -160, y: 300)
+            Circle()
+                .fill(LECStyle.wine.opacity(0.55))
+                .frame(width: 300, height: 300)
+                .blur(radius: 100)
+                .offset(x: 140, y: 380)
             VStack(spacing: 0) {
                 Spacer()
                 Rectangle().fill(LECStyle.gold).frame(height: 1)
                     .padding(.horizontal, 28)
-                Rectangle().fill(LECStyle.wine.opacity(0.45))
+                Rectangle().fill(LECStyle.wine.opacity(0.35))
                     .frame(height: 220)
             }
         }
@@ -71,11 +190,7 @@ struct LECCard<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(LECStyle.card.opacity(0.92))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(LECStyle.gold.opacity(0.45), lineWidth: 1))
+        .lecGlass(cornerRadius: 20)
     }
 }
 
@@ -111,11 +226,11 @@ struct LECButton: View {
                 .foregroundStyle(filled ? .white : LECStyle.gold)
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
-                .background(filled ? LECStyle.wine : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(LECStyle.gold, lineWidth: 1))
+                .lecGlass(
+                    cornerRadius: 16,
+                    tint: filled ? LECStyle.wine : LECStyle.gold,
+                    tintOpacity: filled ? 0.55 : 0.12,
+                    interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -273,8 +388,7 @@ struct LauncherRootView: View {
                     .tag(4)
             }
             .tint(LECStyle.gold)
-            .toolbarBackground(LECStyle.background, for: .tabBar)
-            .toolbarBackground(.visible, for: .tabBar)
+            .lecTabBar()
         }
         .background(LECStyle.background)
         .preferredColorScheme(.dark)
@@ -295,8 +409,17 @@ struct LauncherRootView: View {
         }
         .padding(.horizontal, 24)
         .padding(.top, 10)
-        .padding(.bottom, 6)
-        .background(LECStyle.background)
+        .padding(.bottom, 10)
+        .background(
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(LECStyle.wine.opacity(0.25))
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(LECStyle.gold.opacity(0.5))
+                    .frame(height: 1)
+            }
+            .ignoresSafeArea(edges: .top))
     }
 }
 
